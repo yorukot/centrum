@@ -1,0 +1,23 @@
+# Development services. Start with: docker compose -f compose.dev.yaml up -d
+name: centrum-dev
+
+services:
+  postgres:
+    image: postgres:18.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: centrum
+      POSTGRES_USER: centrum
+      POSTGRES_PASSWORD: centrum
+    ports:
+      - "55432:5432"
+    volumes:
+      - centrum-dev-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U centrum -d centrum"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  centrum-dev-pgdata:

@@ -1,0 +1,4 @@
+Welcome to Path Finder, the team file drop.
+
+Anything in this shared folder can be downloaded by anyone on the network.
+Please do not put secrets here. Ops keeps those elsewhere on the server.

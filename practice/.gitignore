@@ -1,0 +1,3 @@
+# Tokens and IDs written by seed.sh and centrum-connect.sh
+.env.local
+.env.local.*

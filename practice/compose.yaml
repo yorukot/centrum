@@ -1,0 +1,97 @@
+# Centrum practice CTF: a separate CTFd plus the challenge services.
+# Every port is published on 127.0.0.1 only. Use practice/seed.sh rather than calling compose directly;
+# it starts this stack, sets up CTFd and creates the challenges. Manual use:
+#   docker compose -f practice/compose.yaml ps | logs -f vault | restart lucky-number
+name: centrum-practice
+
+x-service: &service
+  image: python:3-slim
+  restart: unless-stopped
+  init: true
+  environment:
+    PYTHONUNBUFFERED: "1"
+    PYTHONDONTWRITEBYTECODE: "1"
+    PORT: "8000"
+  healthcheck: &http-health
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+
+services:
+  # CTFd stores its SQLite database in a named volume; this one-shot job makes it writable for uid 1001.
+  ctfd-volume-init:
+    image: python:3-slim
+    user: "0:0"
+    command: ["chown", "-R", "1001:1001", "/data"]
+    volumes:
+      - ctfd-db:/data
+    restart: "no"
+
+  ctfd:
+    image: ctfd/ctfd:3.8.9
+    restart: unless-stopped
+    depends_on:
+      ctfd-volume-init:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: sqlite:////var/lib/ctfd/ctfd.db
+      UPLOAD_FOLDER: /var/uploads
+      SECRET_KEY: centrum-practice-local-only-secret-key
+      WORKERS: "1"
+    volumes:
+      - ctfd-db:/var/lib/ctfd
+      - ctfd-uploads:/var/uploads
+    ports:
+      - "127.0.0.1:18100:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthcheck', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  admin-notes:
+    <<: *service
+    command: ["python", "/app/server.py"]
+    volumes:
+      - ./challenges/admin-notes:/app:ro
+    ports:
+      - "127.0.0.1:31001:8000"
+
+  path-finder:
+    <<: *service
+    command: ["python", "/app/server.py"]
+    volumes:
+      - ./challenges/path-finder/server.py:/app/server.py:ro
+      - ./challenges/path-finder/files:/app/files:ro
+      - ./challenges/path-finder/flag.txt:/flag.txt:ro
+    ports:
+      - "127.0.0.1:31002:8000"
+
+  lucky-number:
+    <<: *service
+    command: ["python", "/app/lucky_number.py"]
+    volumes:
+      - ./challenges/lucky-number:/app:ro
+    ports:
+      - "127.0.0.1:31003:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 8000), timeout=3); assert s.recv(64).startswith(b'=== Lucky')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  vault:
+    <<: *service
+    command: ["python", "/app/server.py"]
+    volumes:
+      - ./challenges/vault:/app:ro
+    ports:
+      - "127.0.0.1:31006:8000"
+
+volumes:
+  ctfd-db:
+  ctfd-uploads:

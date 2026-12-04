@@ -1,0 +1,119 @@
+# Centrum self-hosted deployment: PostgreSQL + Go API + SvelteKit UI behind Caddy.
+#
+#   cp .env.example .env      # then set CENTRUM_SECRET_KEY (openssl rand -base64 32)
+#   docker compose up -d --build --wait
+#
+# Only Caddy publishes ports. Configuration comes from .env (see .env.example and
+# docs/src/content/docs/deployment/reference.md). Empty CENTRUM_* values fall
+# back to the server defaults.
+
+name: centrum
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:18.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: centrum
+      POSTGRES_USER: centrum
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-centrum}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U centrum -d centrum"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    logging: *logging
+
+  backend:
+    build:
+      context: ./backend
+      # The canonical AGENTS.md template, embedded into the binary at build time.
+      additional_contexts:
+        integrations: ./integrations
+      args:
+        VERSION: ${CENTRUM_VERSION:-dev}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CENTRUM_ENV: production
+      CENTRUM_ADDR: ":8080"
+      DATABASE_URL: postgres://centrum:${POSTGRES_PASSWORD:-centrum}@postgres:5432/centrum?sslmode=disable
+      CENTRUM_DATA_DIR: /data
+      CENTRUM_SECRET_KEY: ${CENTRUM_SECRET_KEY:?set CENTRUM_SECRET_KEY in .env (openssl rand -base64 32)}
+      CENTRUM_PUBLIC_URL: ${CENTRUM_PUBLIC_URL:-http://localhost:${CENTRUM_HTTP_PORT:-80}}
+      CENTRUM_COOKIE_SECURE: ${CENTRUM_COOKIE_SECURE:-}
+      CENTRUM_ALLOW_SIGNUP: ${CENTRUM_ALLOW_SIGNUP:-}
+      CENTRUM_SYNC_INTERVAL: ${CENTRUM_SYNC_INTERVAL:-}
+      CENTRUM_STALE_AFTER: ${CENTRUM_STALE_AFTER:-}
+      CENTRUM_STALL_AFTER: ${CENTRUM_STALL_AFTER:-}
+      CENTRUM_UNANSWERED_REQUEST_AFTER: ${CENTRUM_UNANSWERED_REQUEST_AFTER:-}
+      CENTRUM_MAX_UPLOAD_BYTES: ${CENTRUM_MAX_UPLOAD_BYTES:-}
+      CENTRUM_SESSION_TTL: ${CENTRUM_SESSION_TTL:-}
+      CENTRUM_LOG_LEVEL: ${CENTRUM_LOG_LEVEL:-}
+      CENTRUM_LOG_FORMAT: ${CENTRUM_LOG_FORMAT:-}
+      CENTRUM_WORKSPACE_NAME: ${CENTRUM_WORKSPACE_NAME:-}
+      CENTRUM_GRAVATAR: ${CENTRUM_GRAVATAR:-}
+      # Requests reach the backend only through Caddy on the compose network, so
+      # trust private peers and read the client address from X-Forwarded-For.
+      CENTRUM_TRUSTED_PROXIES: ${CENTRUM_TRUSTED_PROXIES:-private}
+      CENTRUM_PROVIDER_ALLOW_PRIVATE: ${CENTRUM_PROVIDER_ALLOW_PRIVATE:-}
+      CENTRUM_PROVIDER_ALLOWED_NETWORKS: ${CENTRUM_PROVIDER_ALLOWED_NETWORKS:-}
+      CENTRUM_AUTH_RATE_LIMIT_IP: ${CENTRUM_AUTH_RATE_LIMIT_IP:-}
+      CENTRUM_AUTH_RATE_LIMIT_EMAIL: ${CENTRUM_AUTH_RATE_LIMIT_EMAIL:-}
+      CENTRUM_FLAG_RATE_LIMIT: ${CENTRUM_FLAG_RATE_LIMIT:-}
+    volumes:
+      - backend_data:/data
+    logging: *logging
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    environment:
+      ORIGIN: ${CENTRUM_PUBLIC_URL:-http://localhost:${CENTRUM_HTTP_PORT:-80}}
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    ports:
+      - "${CENTRUM_HTTP_PORT:-80}:80"
+      - "${CENTRUM_HTTPS_PORT:-443}:443"
+      - "${CENTRUM_HTTPS_PORT:-443}:443/udp"
+    environment:
+      CENTRUM_SITE_ADDRESS: ${CENTRUM_SITE_ADDRESS:-:80}
+      CENTRUM_PROXY_MAX_BODY: ${CENTRUM_PROXY_MAX_BODY:-101MiB}
+    volumes:
+      # A directory mount, so edits are visible to `caddy reload` (single-file
+      # bind mounts keep the old file when an editor replaces it).
+      - ./deploy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      # The admin API answers once the configuration is loaded.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    logging: *logging
+
+volumes:
+  postgres_data:
+  backend_data:
+  caddy_data:
+  caddy_config:
