@@ -1,0 +1,183 @@
+/*
+ * Centrum design tokens.
+ *
+ * Semantic CSS variables with light and dark values. Components never use raw
+ * colours: they use these variables through the Tailwind utilities mapped in
+ * `src/app.css` (`bg-surface`, `text-muted`, `border-border`, ...).
+ *
+ * Themes are selected with `data-theme="light" | "dark"` on <html> (set before
+ * first paint by the inline script in `src/app.html`). Any element may also set
+ * `data-theme` to theme a subtree (used by the /design review page).
+ *
+ * Colours are OKLCH so hue/lightness stay perceptually consistent. Translucent
+ * values (hover, borders) adapt to whatever surface they sit on.
+ */
+
+:root,
+[data-theme='light'] {
+	color-scheme: light;
+
+	/* Layout */
+	--sidebar-width: 224px;
+	--header-height: 44px;
+	--row-height: 36px;
+	--radius: 6px;
+
+	/* Surfaces */
+	--bg: oklch(1 0 0); /* main content panel */
+	--bg-subtle: oklch(0.975 0.002 286); /* app chrome, group headers */
+	--bg-muted: oklch(0.955 0.003 286); /* code, kbd, inset wells */
+	--surface: oklch(1 0 0); /* popovers, dialogs, menus */
+	--surface-hover: oklch(0.25 0.01 286 / 0.045); /* row / item hover */
+	--surface-active: oklch(0.25 0.01 286 / 0.08); /* pressed, current nav item */
+	--input-bg: oklch(1 0 0);
+	--control: oklch(1 0 0); /* secondary buttons, select triggers, segmented controls */
+	--control-border: oklch(0.25 0.01 286 / 0.15);
+
+	/* Borders */
+	--border: oklch(0.25 0.01 286 / 0.095);
+	--border-strong: oklch(0.25 0.01 286 / 0.17);
+
+	/* Text */
+	--text: oklch(0.22 0.006 286);
+	--text-muted: oklch(0.47 0.012 286);
+	--text-faint: oklch(0.62 0.01 286);
+
+	/* Accent: muted indigo */
+	--accent: oklch(0.545 0.15 277);
+	--accent-hover: oklch(0.5 0.16 277);
+	--accent-fg: oklch(1 0 0);
+	--accent-subtle: oklch(0.545 0.15 277 / 0.1);
+	--accent-text: oklch(0.49 0.16 277);
+
+	/* Feedback */
+	--danger: oklch(0.56 0.2 27);
+	--danger-solid: oklch(0.56 0.2 27);
+	--danger-hover: oklch(0.51 0.2 27);
+	--danger-fg: oklch(1 0 0);
+	--success: oklch(0.58 0.15 152);
+	--warning: oklch(0.7 0.15 68);
+	--info: oklch(0.56 0.15 245);
+
+	/* Interaction */
+	--focus-ring: oklch(0.545 0.15 277 / 0.55);
+	--selection-bg: oklch(0.545 0.15 277 / 0.2);
+	--overlay: oklch(0.22 0.01 286 / 0.22);
+	--scrollbar-thumb: oklch(0.25 0.01 286 / 0.18);
+	--scrollbar-thumb-hover: oklch(0.25 0.01 286 / 0.3);
+
+	/* Elevation: only popovers and dialogs cast shadows */
+	--elevation-xs: 0 1px 1px oklch(0.22 0.01 286 / 0.04);
+	--elevation-popover:
+		0 6px 16px -4px oklch(0.22 0.01 286 / 0.12), 0 2px 4px -1px oklch(0.22 0.01 286 / 0.06);
+	--elevation-dialog:
+		0 24px 56px -12px oklch(0.22 0.01 286 / 0.24), 0 4px 10px -2px oklch(0.22 0.01 286 / 0.06);
+
+	/* Challenge status (internal collaboration status + official solve) */
+	--status-unsolved: oklch(0.64 0.01 286);
+	--status-in-progress: oklch(0.74 0.16 72);
+	--status-solved: oklch(0.6 0.16 152);
+	--status-solved-pending: oklch(0.6 0.16 152);
+	--status-official: oklch(0.53 0.18 277);
+
+	/* Reported participation status (set by the participant, never verified) */
+	--reported-working: oklch(0.57 0.15 245);
+	--reported-idle: oklch(0.64 0.01 286);
+	--reported-blocked: oklch(0.58 0.2 27);
+	--reported-finished: oklch(0.56 0.12 300);
+
+	/* Observed freshness (computed by the API from last_seen_at) */
+	--freshness-recent: oklch(0.64 0.17 150);
+	--freshness-stale: oklch(0.72 0.15 68);
+	--freshness-unknown: oklch(0.7 0.01 286);
+
+	/* Message kinds */
+	--kind-discussion: oklch(0.55 0.012 286);
+	--kind-finding: oklch(0.7 0.16 78);
+	--kind-progress: oklch(0.57 0.15 245);
+	--kind-blocker: oklch(0.58 0.2 27);
+	--kind-request: oklch(0.55 0.18 300);
+
+	/* Generated hues (categories, avatars): only L and C are tokens, hue comes from the string */
+	--category-l: 0.62;
+	--category-c: 0.15;
+	--avatar-l: 0.6;
+	--avatar-c: 0.11;
+	--avatar-fg: oklch(1 0 0);
+}
+
+[data-theme='dark'] {
+	color-scheme: dark;
+
+	--bg: oklch(0.183 0.004 286);
+	--bg-subtle: oklch(0.153 0.003 286);
+	--bg-muted: oklch(1 0 0 / 0.045);
+	--surface: oklch(0.215 0.005 286);
+	--surface-hover: oklch(1 0 0 / 0.045);
+	--surface-active: oklch(1 0 0 / 0.08);
+	--input-bg: oklch(1 0 0 / 0.025);
+	--control: oklch(0.228 0.005 286);
+	--control-border: oklch(1 0 0 / 0.085);
+
+	--border: oklch(1 0 0 / 0.08);
+	--border-strong: oklch(1 0 0 / 0.14);
+
+	--text: oklch(0.955 0.003 286);
+	--text-muted: oklch(0.71 0.01 286);
+	--text-faint: oklch(0.54 0.01 286);
+
+	--accent: oklch(0.585 0.15 277);
+	--accent-hover: oklch(0.63 0.145 277);
+	--accent-fg: oklch(1 0 0);
+	--accent-subtle: oklch(0.585 0.15 277 / 0.16);
+	--accent-text: oklch(0.77 0.11 277);
+
+	--danger: oklch(0.7 0.17 25);
+	--danger-solid: oklch(0.56 0.19 27);
+	--danger-hover: oklch(0.6 0.19 27);
+	--danger-fg: oklch(1 0 0);
+	--success: oklch(0.74 0.15 152);
+	--warning: oklch(0.8 0.14 75);
+	--info: oklch(0.72 0.13 245);
+
+	--focus-ring: oklch(0.67 0.14 277 / 0.65);
+	--selection-bg: oklch(0.585 0.15 277 / 0.35);
+	--overlay: oklch(0 0 0 / 0.5);
+	--scrollbar-thumb: oklch(1 0 0 / 0.14);
+	--scrollbar-thumb-hover: oklch(1 0 0 / 0.24);
+
+	--elevation-xs: 0 0 #0000;
+	--elevation-popover:
+		inset 0 1px 0 oklch(1 0 0 / 0.04), 0 8px 24px -4px oklch(0 0 0 / 0.55),
+		0 2px 6px oklch(0 0 0 / 0.3);
+	--elevation-dialog:
+		inset 0 1px 0 oklch(1 0 0 / 0.05), 0 28px 72px -12px oklch(0 0 0 / 0.7),
+		0 4px 12px oklch(0 0 0 / 0.35);
+
+	--status-unsolved: oklch(0.6 0.01 286);
+	--status-in-progress: oklch(0.83 0.15 85);
+	--status-solved: oklch(0.74 0.16 154);
+	--status-solved-pending: oklch(0.74 0.16 154);
+	--status-official: oklch(0.71 0.14 277);
+
+	--reported-working: oklch(0.73 0.13 245);
+	--reported-idle: oklch(0.6 0.01 286);
+	--reported-blocked: oklch(0.7 0.18 27);
+	--reported-finished: oklch(0.73 0.1 300);
+
+	--freshness-recent: oklch(0.75 0.17 152);
+	--freshness-stale: oklch(0.8 0.14 75);
+	--freshness-unknown: oklch(0.52 0.01 286);
+
+	--kind-discussion: oklch(0.68 0.01 286);
+	--kind-finding: oklch(0.83 0.15 88);
+	--kind-progress: oklch(0.73 0.13 245);
+	--kind-blocker: oklch(0.7 0.18 27);
+	--kind-request: oklch(0.73 0.13 300);
+
+	--category-l: 0.72;
+	--category-c: 0.13;
+	--avatar-l: 0.52;
+	--avatar-c: 0.1;
+	--avatar-fg: oklch(0.98 0 0);
+}

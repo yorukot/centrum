@@ -1,0 +1,12 @@
+# Package managers
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+bun.lock
+bun.lockb
+
+# Generated
+/.svelte-kit
+/build
+/static
+src/lib/api/schema.d.ts

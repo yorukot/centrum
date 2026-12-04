@@ -1,0 +1,4 @@
+minimumReleaseAgeExclude:
+  - '@sveltejs/vite-plugin-svelte@7.3.3'
+  - prettier@3.10.2
+  - svelte@5.60.2

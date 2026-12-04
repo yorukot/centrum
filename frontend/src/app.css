@@ -1,0 +1,287 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+@import './lib/styles/tokens.css';
+@import './lib/styles/markdown.css';
+
+/* `dark:` follows the resolved theme attribute, not the OS setting. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/*
+ * Semantic colours → Tailwind utilities. `inline` keeps the utilities pointing at the
+ * raw variables so a subtree with its own `data-theme` re-themes correctly.
+ * The default Tailwind palette is removed on purpose: use semantic colours only.
+ */
+@theme inline {
+	--color-*: initial;
+	--color-transparent: transparent;
+	--color-current: currentColor;
+	--color-white: oklch(1 0 0);
+	--color-black: oklch(0 0 0);
+
+	--color-bg: var(--bg);
+	--color-bg-subtle: var(--bg-subtle);
+	--color-bg-muted: var(--bg-muted);
+	--color-surface: var(--surface);
+	--color-surface-hover: var(--surface-hover);
+	--color-surface-active: var(--surface-active);
+	--color-input: var(--input-bg);
+	--color-control: var(--control);
+	--color-control-border: var(--control-border);
+
+	--color-border: var(--border);
+	--color-border-strong: var(--border-strong);
+
+	--color-fg: var(--text);
+	--color-muted: var(--text-muted);
+	--color-faint: var(--text-faint);
+
+	--color-accent: var(--accent);
+	--color-accent-hover: var(--accent-hover);
+	--color-accent-fg: var(--accent-fg);
+	--color-accent-subtle: var(--accent-subtle);
+	--color-accent-text: var(--accent-text);
+
+	--color-danger: var(--danger);
+	--color-danger-solid: var(--danger-solid);
+	--color-danger-hover: var(--danger-hover);
+	--color-danger-fg: var(--danger-fg);
+	--color-success: var(--success);
+	--color-warning: var(--warning);
+	--color-info: var(--info);
+
+	--color-focus: var(--focus-ring);
+	--color-overlay: var(--overlay);
+
+	--color-status-unsolved: var(--status-unsolved);
+	--color-status-in-progress: var(--status-in-progress);
+	--color-status-solved: var(--status-solved);
+	--color-status-solved-pending: var(--status-solved-pending);
+	--color-status-official: var(--status-official);
+
+	--color-reported-working: var(--reported-working);
+	--color-reported-idle: var(--reported-idle);
+	--color-reported-blocked: var(--reported-blocked);
+	--color-reported-finished: var(--reported-finished);
+
+	--color-freshness-recent: var(--freshness-recent);
+	--color-freshness-stale: var(--freshness-stale);
+	--color-freshness-unknown: var(--freshness-unknown);
+
+	--color-kind-discussion: var(--kind-discussion);
+	--color-kind-finding: var(--kind-finding);
+	--color-kind-progress: var(--kind-progress);
+	--color-kind-blocker: var(--kind-blocker);
+	--color-kind-request: var(--kind-request);
+
+	--shadow-*: initial;
+	--shadow-xs: var(--elevation-xs);
+	--shadow-popover: var(--elevation-popover);
+	--shadow-dialog: var(--elevation-dialog);
+
+	--spacing-sidebar: var(--sidebar-width);
+	--spacing-header: var(--header-height);
+	--spacing-row: var(--row-height);
+}
+
+@theme {
+	--font-sans:
+		'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+	/* Dense type scale: 11 labels · 12 secondary · 13 body · 14 emphasis · 20–24 titles */
+	--text-2xs: 0.6875rem;
+	--text-2xs--line-height: 1rem;
+	--text-xs: 0.75rem;
+	--text-xs--line-height: 1rem;
+	--text-sm: 0.8125rem;
+	--text-sm--line-height: 1.25rem;
+	--text-base: 0.875rem;
+	--text-base--line-height: 1.25rem;
+	--text-lg: 1rem;
+	--text-lg--line-height: 1.5rem;
+	--text-xl: 1.25rem;
+	--text-xl--line-height: 1.75rem;
+	--text-2xl: 1.5rem;
+	--text-2xl--line-height: 2rem;
+
+	/* 6 px is the default radius (`rounded-md`). */
+	--radius-xs: 2px;
+	--radius-sm: 4px;
+	--radius-md: 6px;
+	--radius-lg: 8px;
+	--radius-xl: 12px;
+
+	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+	--animate-pop-in: pop-in 120ms var(--ease-out-expo);
+	--animate-fade-in: fade-in 120ms ease-out;
+	--animate-dialog-in: dialog-in 160ms var(--ease-out-expo);
+	--animate-sheet-in: sheet-in 200ms var(--ease-out-expo);
+	--animate-toast-in: toast-in 200ms var(--ease-out-expo);
+	--animate-shimmer: shimmer 1.6s ease-in-out infinite;
+
+	@keyframes pop-in {
+		from {
+			opacity: 0;
+			transform: translateY(-2px) scale(0.98);
+		}
+	}
+	@keyframes fade-in {
+		from {
+			opacity: 0;
+		}
+	}
+	@keyframes dialog-in {
+		from {
+			opacity: 0;
+			transform: translateY(4px) scale(0.985);
+		}
+	}
+	@keyframes sheet-in {
+		from {
+			transform: translateX(16px);
+			opacity: 0;
+		}
+	}
+	@keyframes toast-in {
+		from {
+			opacity: 0;
+			transform: translateY(8px);
+		}
+	}
+	@keyframes shimmer {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.45;
+		}
+	}
+}
+
+@layer base {
+	*,
+	::before,
+	::after {
+		border-color: var(--border);
+	}
+
+	html {
+		height: 100%;
+		-webkit-text-size-adjust: 100%;
+		text-size-adjust: 100%;
+	}
+
+	body {
+		min-height: 100%;
+		font-family: var(--font-sans);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--text);
+		background: var(--bg-subtle);
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		text-rendering: optimizeLegibility;
+		/* Inter: open 4/6/9 read better at 12–13 px. */
+		font-feature-settings: 'cv02', 'cv03', 'cv04', 'calt';
+	}
+
+	code,
+	kbd,
+	pre,
+	samp {
+		font-family: var(--font-mono);
+		font-feature-settings: normal;
+	}
+
+	:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 1px;
+	}
+
+	::selection {
+		background: var(--selection-bg);
+	}
+
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--scrollbar-thumb) transparent;
+	}
+	*:hover {
+		scrollbar-color: var(--scrollbar-thumb-hover) transparent;
+	}
+
+	.lucide-icon {
+		flex-shrink: 0;
+	}
+
+	::placeholder {
+		color: var(--text-faint);
+		opacity: 1;
+	}
+
+	a {
+		color: inherit;
+		text-decoration: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		::before,
+		::after {
+			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 0.01ms !important;
+		}
+	}
+}
+
+/* Accessible focus ring for custom controls that suppress the default outline. */
+@utility focus-ring {
+	&:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 1px;
+	}
+}
+
+/* Inset variant for rows and items that fill their container. */
+@utility focus-ring-inset {
+	&:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: -2px;
+	}
+}
+
+/*
+ * Hover/pressed tints layered over a solid background (secondary buttons, controls):
+ * `hover:overlay-hover` keeps `bg-control` and adds the translucent tint on top.
+ */
+@utility overlay-hover {
+	background-image: linear-gradient(var(--surface-hover), var(--surface-hover));
+}
+@utility overlay-active {
+	background-image: linear-gradient(var(--surface-active), var(--surface-active));
+}
+
+/* Numbers that line up in columns (points, counts, times). */
+@utility tabular {
+	font-variant-numeric: tabular-nums;
+	font-feature-settings: 'tnum', 'cv02', 'cv03', 'cv04';
+}
+
+/* Hide scrollbars but keep scrolling (tab strips, chip rows). */
+@utility no-scrollbar {
+	scrollbar-width: none;
+	&::-webkit-scrollbar {
+		display: none;
+	}
+}
+
+/* Swap colours instantly when the theme changes (set for two frames by theme.apply()). */
+[data-theme-switching] *,
+[data-theme-switching] *::before,
+[data-theme-switching] *::after {
+	transition: none !important;
+}
