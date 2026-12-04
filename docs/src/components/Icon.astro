@@ -1,0 +1,32 @@
+---
+// A Lucide icon, drawn as the web app draws its icons (setLucideProps in
+// frontend/src/routes/+layout.svelte): 16px unless a size class or the
+// container sets one, a 1.75 stroke, in currentColor.
+import type { HTMLAttributes } from 'astro/types';
+import { iconShapes, type IconName } from '../lib/icon-svg';
+
+type Props = HTMLAttributes<'svg'> & {
+  name: IconName;
+  /** An accessible name, for an icon that stands alone. */
+  label?: string;
+};
+
+const { name, label, class: className, ...rest } = Astro.props;
+---
+
+<svg
+  viewBox="0 0 24 24"
+  width="16"
+  height="16"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.75"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class:list={['shrink-0', className]}
+  role={label ? 'img' : undefined}
+  aria-label={label}
+  aria-hidden={label ? undefined : 'true'}
+  set:html={iconShapes(name)}
+  {...rest}
+/>

@@ -1,0 +1,90 @@
+/*
+ * Scalar, on the API page, in Centrum's colors: its variables mapped onto the
+ * web app's tokens. Scalar sets its colors on .light-mode and .dark-mode, so
+ * these rules sit under #api-reference to outrank them; the tokens follow
+ * data-theme, so the page follows the docs' theme. Its layout and icons stay
+ * Scalar's.
+ *
+ * Methods and status codes stay in muted text, except what is destructive or
+ * an error, which is danger, and warnings, which are warning.
+ */
+#api-reference,
+#api-reference :is(.light-mode, .dark-mode) {
+  /* Scalar's backgrounds step deeper as their number grows: the page, then
+     wells, then fills. */
+  --scalar-background-1: var(--bg);
+  --scalar-background-2: var(--bg-subtle);
+  --scalar-background-3: var(--surface-active);
+  --scalar-background-4: var(--border-strong);
+  --scalar-background-accent: var(--accent-subtle);
+  --scalar-background-alert: color-mix(in oklch, var(--warning) 14%, transparent);
+  --scalar-background-danger: color-mix(in oklch, var(--danger) 12%, transparent);
+
+  --scalar-color-1: var(--text);
+  --scalar-color-2: var(--text-muted);
+  --scalar-color-3: var(--text-faint);
+  --scalar-color-accent: var(--accent-text);
+  --scalar-color-alert: var(--warning);
+  --scalar-color-danger: var(--danger);
+  --scalar-color-red: var(--danger);
+  --scalar-color-yellow: var(--warning);
+  --scalar-color-green: var(--text-muted);
+  --scalar-color-blue: var(--text-muted);
+  --scalar-color-orange: var(--text-muted);
+  --scalar-color-purple: var(--text-muted);
+
+  --scalar-border-color: var(--border-strong);
+  --scalar-border-width: 1px;
+  --scalar-focus-color: var(--focus-ring);
+  --scalar-link-color: var(--accent-text);
+  --scalar-link-color-hover: var(--accent-hover);
+  --scalar-button-1: var(--accent);
+  --scalar-button-1-color: var(--accent-fg);
+  --scalar-button-1-hover: var(--accent-hover);
+  --scalar-tooltip-background: var(--text);
+  --scalar-tooltip-color: var(--bg);
+  --scalar-scrollbar-color: var(--scrollbar-thumb);
+  --scalar-scrollbar-color-active: var(--scrollbar-thumb-hover);
+
+  /* Shadows only on what floats, as in the app. */
+  --scalar-shadow-1: none;
+  --scalar-shadow-2: var(--elevation-popover);
+
+  /* One surface, as on the rest of the site: the sidebar is the page too. */
+  --scalar-sidebar-background-1: var(--bg);
+  --scalar-sidebar-border-color: var(--border);
+  --scalar-sidebar-color-1: var(--text-muted);
+  --scalar-sidebar-color-2: var(--text-faint);
+  --scalar-sidebar-color-active: var(--text);
+  --scalar-sidebar-item-hover-background: var(--surface-hover);
+  --scalar-sidebar-item-hover-color: var(--text);
+  --scalar-sidebar-item-active-background: var(--surface-active);
+  --scalar-sidebar-search-background: var(--input-bg);
+  --scalar-sidebar-search-border-color: var(--control-border);
+  --scalar-sidebar-search-color: var(--text-faint);
+  --scalar-sidebar-indent-border: var(--border);
+  --scalar-sidebar-indent-border-hover: var(--border-strong);
+  --scalar-sidebar-indent-border-active: var(--text-muted);
+}
+
+/* A card's content sits above the page, as a popover does. Scalar sets these
+   variables on each card. */
+#api-reference .scalar-card {
+  --scalar-card-surface: var(--surface);
+  --scalar-card-surface-raised: var(--surface);
+}
+
+/* The docs' header sits above Scalar, which keeps its sidebar below it. */
+#api-reference {
+  --scalar-custom-header-height: var(--spacing-header);
+}
+
+/* Scalar derives its type and radii on :root; html:root outranks it. */
+html:root {
+  --scalar-font: var(--font-sans);
+  --scalar-font-code: var(--font-mono);
+  --scalar-regular: 400;
+  --scalar-semibold: 500;
+  --scalar-bold: 600;
+  --scalar-radius: var(--radius);
+}

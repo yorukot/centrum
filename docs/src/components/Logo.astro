@@ -1,0 +1,86 @@
+---
+// The Centrum logo, as the web app draws it in
+// frontend/src/lib/components/shell/Logo.svelte: the seven-blade mark and,
+// with `wordmark`, the name in Audiowide. The mark's shapes and its three
+// tones are read from that component, and the font from the app's
+// static/fonts, so the two logos can't drift. The tones switch with the
+// theme.
+import source from '../../../frontend/src/lib/components/shell/Logo.svelte?raw';
+
+interface Props {
+  /** The mark's size in pixels. */
+  size?: number;
+  /** Show the "Centrum" wordmark beside the mark. */
+  wordmark?: boolean;
+  class?: string;
+}
+
+const { size = 20, wordmark = false, class: className } = Astro.props;
+
+// The shapes inside the component's <svg>, grouped by tone. Its <style> sets
+// each tone's color twice: for the light theme, then for the dark.
+const shapes = /<svg[^>]*>([\s\S]*?)<\/svg>/.exec(source)?.[1];
+const tones = [...source.matchAll(/--logo-(soft|strong|core):\s*(#[\da-f]+);/gi)];
+if (!shapes || tones.length !== 6) {
+  throw new Error('Logo.svelte has changed shape: update src/components/Logo.astro to read it');
+}
+const style = [
+  `gap: ${Math.round(size * 0.42)}px`,
+  ...tones.map(([, tone, color], i) => `--logo-${tone}-${i < 3 ? 'light' : 'dark'}: ${color}`)
+].join('; ');
+---
+
+<span class:list={['logo inline-flex items-center text-fg', className]} style={style}>
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 256 256"
+    fill="none"
+    role="img"
+    aria-label="Centrum"
+    set:html={shapes}
+  />
+  {wordmark && (
+    <span class="wordmark" style={`font-size: ${Math.round(size * 0.73)}px`}>
+      Centrum
+    </span>
+  )}
+</span>
+
+<style>
+  /* The wordmark's face: Audiowide (SIL OFL 1.1, see
+     frontend/static/fonts/Audiowide-OFL.txt), the app's own file. */
+  @font-face {
+    font-family: 'Centrum Wordmark';
+    src: url('../../../frontend/static/fonts/audiowide-400.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+  }
+  .wordmark {
+    font-family: 'Centrum Wordmark', var(--font-sans), sans-serif;
+    font-weight: 400;
+    letter-spacing: 0.02em;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .logo {
+    --logo-soft: var(--logo-soft-light);
+    --logo-strong: var(--logo-strong-light);
+    --logo-core: var(--logo-core-light);
+  }
+  :global([data-theme='dark']) .logo {
+    --logo-soft: var(--logo-soft-dark);
+    --logo-strong: var(--logo-strong-dark);
+    --logo-core: var(--logo-core-dark);
+  }
+  .logo :global(.tone-soft) {
+    fill: var(--logo-soft);
+  }
+  .logo :global(.tone-strong) {
+    fill: var(--logo-strong);
+  }
+  .logo :global(.tone-core) {
+    fill: var(--logo-core);
+  }
+</style>

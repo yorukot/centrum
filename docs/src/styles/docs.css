@@ -1,0 +1,408 @@
+/*
+ * The docs site's styles. Centrum's colors come from the web app's tokens
+ * (frontend/src/lib/styles/tokens.css), imported from there, and its fonts are
+ * the app's own: Inter and JetBrains Mono. The site shares the brand, not the
+ * app's layout or its dense type scale (see docs/AGENTS.md, "The docs and the
+ * app"): this file adds the site's own layout and reading names, and the
+ * styles of what Markdown renders, of code, and of search, all from those
+ * tokens.
+ */
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+@import '@fontsource-variable/newsreader/opsz.css';
+@import '../../../frontend/src/lib/styles/tokens.css';
+
+/* `dark:` follows the theme attribute, as in the app. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/*
+ * The app's Tailwind names for the tokens, from frontend/src/app.css, so a
+ * class reads the same in both: bg-surface, text-muted, border-border. Only
+ * the names the site uses are here; add one from app.css when you need it.
+ * As in the app, Tailwind's own palette is gone.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-bg: var(--bg);
+  --color-bg-subtle: var(--bg-subtle);
+  --color-bg-muted: var(--bg-muted);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-active: var(--surface-active);
+
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+
+  --color-fg: var(--text);
+  --color-muted: var(--text-muted);
+  --color-faint: var(--text-faint);
+
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-text: var(--accent-text);
+
+  --color-focus: var(--focus-ring);
+  --color-overlay: var(--overlay);
+
+  --shadow-*: initial;
+  --shadow-dialog: var(--elevation-dialog);
+}
+
+/* The app's fonts and type scale (frontend/src/app.css), for the chrome around
+   a page: the header, the sidebar, search. */
+@theme {
+  --font-sans:
+    'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* The serif of a page's title (see docs/AGENTS.md, "The docs and the app"). */
+  --font-serif: 'Newsreader Variable', Georgia, serif;
+
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.25rem;
+}
+
+@theme {
+  /* The layout: the header, and the three columns of a page. The article's
+     width keeps lines of body text to about 72 characters. */
+  --spacing-header: 3.5rem;
+  --spacing-sidebar: 16.5rem;
+  --spacing-article: 36rem;
+  --spacing-toc: 14rem;
+  --spacing-search: 15rem;
+  /* The space above a section of a page: more than the app's largest step. */
+  --spacing-section: 3rem;
+
+  /* The reading scale: written pages are read at length, so their text is
+     larger than the app's, as on most docs sites. Only the page's title takes
+     the serif. */
+  --text-doc-title: 2.25rem;
+  --text-doc-title--line-height: 2.75rem;
+  --text-doc-title--font-weight: 460;
+  --text-doc-title--letter-spacing: -0.015em;
+  --text-doc-lead: 1.125rem;
+  --text-doc-lead--line-height: 1.75rem;
+  --text-doc-lead--font-weight: 400;
+  --text-doc-h2: 1.5rem;
+  --text-doc-h2--line-height: 2rem;
+  --text-doc-h2--font-weight: 600;
+  --text-doc-h2--letter-spacing: -0.015em;
+  --text-doc-h3: 1.125rem;
+  --text-doc-h3--line-height: 1.75rem;
+  --text-doc-h3--font-weight: 600;
+  --text-doc-h3--letter-spacing: -0.01em;
+  --text-doc-body: 1rem;
+  --text-doc-body--line-height: 1.75rem;
+  --text-doc-body--font-weight: 400;
+  --text-doc-code: 0.8125rem;
+  --text-doc-code--line-height: 1.375rem;
+  --text-doc-code--font-weight: 400;
+}
+
+/* The height of the window under the header: the sidebar's, and the least
+   a page fills. */
+@utility h-below-header {
+  height: calc(100dvh - var(--spacing-header));
+}
+@utility min-h-below-header {
+  min-height: calc(100dvh - var(--spacing-header));
+}
+@utility max-h-below-header {
+  max-height: calc(100dvh - var(--spacing-header));
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    /* Thin scrollbars, as in the app. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  html {
+    @apply font-sans antialiased;
+    text-rendering: optimizeLegibility;
+    /* Inter's open 4, 6 and 9, as in the app. */
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'calt';
+    /* Headings reached from the table of contents clear the sticky header. */
+    scroll-padding-top: calc(var(--spacing-header) + --spacing(6));
+    /* A link to a heading scrolls there, so the reader sees where it went;
+       with reduced motion it jumps. */
+    @media (prefers-reduced-motion: no-preference) {
+      scroll-behavior: smooth;
+    }
+  }
+  /* One surface: the header, sidebar and page all sit on the app's main
+     panel color, split by borders. */
+  body {
+    @apply bg-bg text-sm text-fg;
+  }
+  code,
+  kbd,
+  pre {
+    font-feature-settings: normal;
+  }
+  ::selection {
+    background: var(--selection-bg);
+  }
+  ::placeholder {
+    color: var(--text-faint);
+    opacity: 1;
+  }
+  /* The app's focus ring. */
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+}
+
+/*
+ * What Markdown renders, read as a page: the reading scale, sans headings,
+ * wells for code, and tables ruled by horizontal borders only.
+ */
+@layer components {
+  .prose {
+    @apply text-doc-body text-fg;
+
+    & > * + * {
+      @apply mt-4;
+    }
+    & h2 {
+      @apply mt-section text-doc-h2;
+    }
+    & h3 {
+      @apply mt-8 text-doc-h3;
+    }
+    & h4 {
+      @apply mt-6 font-semibold;
+    }
+    & :is(h2, h3, h4) + * {
+      @apply mt-3;
+    }
+    /* Links as the app's Markdown draws them. */
+    & a {
+      color: var(--accent-text);
+      text-decoration-line: underline;
+      text-decoration-color: color-mix(in oklch, var(--accent-text) 35%, transparent);
+      text-underline-offset: 0.2em;
+      &:hover {
+        text-decoration-color: currentColor;
+      }
+    }
+    & strong {
+      @apply font-semibold;
+    }
+    & :is(ul, ol) {
+      @apply pl-6;
+    }
+    & ul {
+      list-style-type: disc;
+    }
+    & ol {
+      list-style-type: decimal;
+    }
+    & li + li,
+    & li > :is(ul, ol) {
+      @apply mt-2;
+    }
+    & li::marker {
+      color: var(--text-faint);
+    }
+    & :not(pre) > code,
+    & kbd {
+      @apply rounded-sm bg-bg-muted px-1 font-mono;
+      font-size: 0.875em;
+    }
+    & pre {
+      @apply overflow-x-auto rounded-md border bg-bg-muted p-4 font-mono text-doc-code;
+    }
+    /* A quote sits beside a rule, as on most docs sites, not in a well, which
+       on a page full of code blocks reads as code. */
+    & blockquote {
+      @apply border-l-2 border-border-strong pl-4 text-muted;
+    }
+    & hr {
+      @apply my-section;
+    }
+    & table {
+      @apply block w-full overflow-x-auto text-base tabular-nums;
+      border-collapse: collapse;
+    }
+    & th {
+      @apply py-2 pr-4 text-left align-bottom text-xs font-medium text-muted;
+      border-bottom: 1px solid var(--border-strong);
+    }
+    & td {
+      @apply py-2 pr-4 align-top;
+      border-bottom: 1px solid var(--border);
+    }
+    & img {
+      @apply max-h-80 max-w-full;
+    }
+  }
+
+  /*
+   * The sidebar's groups (Sidebar.astro) fold. Their pages slide open and
+   * shut, and the chevron turns: what appears eases out over 160ms, what
+   * leaves eases in over 100ms. Where ::details-content or interpolate-size
+   * isn't supported, a group opens and shuts at once.
+   */
+  .sidebar {
+    & summary {
+      list-style: none;
+      &::-webkit-details-marker {
+        display: none;
+      }
+    }
+    & details:not([open]) .chevron {
+      rotate: -90deg;
+    }
+    & details::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      /* Keeps layout containment the same open and shut, so the slide doesn't
+         jitter. */
+      contain: layout;
+    }
+    & details:not([open])::details-content {
+      block-size: 0;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      & .chevron {
+        transition: rotate 100ms ease-in;
+      }
+      & details::details-content {
+        transition:
+          block-size 100ms ease-in,
+          content-visibility 100ms ease-in allow-discrete;
+      }
+      & details[open] .chevron,
+      & details[open]::details-content {
+        transition-duration: 160ms;
+        transition-timing-function: ease-out;
+      }
+    }
+  }
+
+  /*
+   * The marker on the table of contents' rail (Toc.astro): one line, anchored
+   * to the current heading's link, which slides from one to the next. It's a
+   * border, which forced colors keep. Where anchor positioning isn't
+   * supported, the current link draws the line itself.
+   */
+  .toc-rail {
+    position: relative;
+
+    &::before {
+      content: '';
+      position: absolute;
+      position-anchor: --toc-current;
+      inset-inline-start: -1px;
+      top: anchor(top);
+      bottom: anchor(bottom);
+      border-inline-start: 1px solid var(--text);
+    }
+    &:not(:has([aria-current='true']))::before {
+      visibility: hidden;
+    }
+    & [aria-current='true'] {
+      anchor-name: --toc-current;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      &::before {
+        transition:
+          top 160ms ease-out,
+          bottom 160ms ease-out;
+      }
+    }
+    @supports not (position-anchor: --toc-current) {
+      &::before {
+        content: none;
+      }
+      & [aria-current='true'] {
+        border-inline-start-color: var(--text);
+      }
+    }
+  }
+
+  /* A code block with its copy button (Doc.astro), which shows on hover and
+     on focus. */
+  .code-block {
+    @apply relative;
+
+    & .copy {
+      @apply absolute top-2 right-2 opacity-0;
+    }
+    &:hover .copy,
+    & .copy:focus-visible {
+      @apply opacity-100;
+    }
+  }
+
+  /* A Mermaid diagram, drawn by src/lib/mermaid.ts. */
+  .prose .diagram {
+    @apply flex justify-center overflow-x-auto;
+  }
+
+  /* The sidebar as a popover on narrow screens (MobileNav.astro): along the
+     left edge, under the header, with a border on its open side. */
+  .mobile-nav {
+    inset: var(--spacing-header) auto 0 0;
+    margin: 0;
+    width: var(--spacing-sidebar);
+    height: auto;
+    max-height: none;
+    overflow-y: auto;
+    border: 0;
+    border-right: 1px solid var(--border);
+    background: var(--bg);
+    color: inherit;
+    @apply px-3 py-4;
+  }
+
+  /* The search dialog (Search.astro): a dialog as the app draws one, near the
+     top of the window. */
+  .search-dialog {
+    margin: 12vh auto auto;
+    width: min(40rem, 100vw - 2rem);
+    max-height: min(32rem, 76vh);
+    @apply flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-fg shadow-dialog;
+
+    &[open] {
+      @apply flex;
+    }
+    &::backdrop {
+      background: var(--overlay);
+    }
+    & mark {
+      @apply rounded-sm bg-accent-subtle text-fg;
+    }
+  }
+}
+
+/*
+ * Code colors (Shiki's css-variables theme). Keywords take the accent's text
+ * color; strings, constants and functions take the feedback hues, mixed
+ * toward the text color so they stay readable on the well in both themes.
+ * Comments and punctuation recede.
+ */
+:root {
+  --astro-code-foreground: var(--text);
+  --astro-code-background: var(--bg-muted);
+  --astro-code-token-keyword: var(--accent-text);
+  --astro-code-token-string: color-mix(in oklch, var(--success) 70%, var(--text));
+  --astro-code-token-string-expression: color-mix(in oklch, var(--success) 70%, var(--text));
+  --astro-code-token-constant: color-mix(in oklch, var(--warning) 65%, var(--text));
+  --astro-code-token-function: color-mix(in oklch, var(--info) 75%, var(--text));
+  --astro-code-token-parameter: var(--text);
+  --astro-code-token-comment: var(--text-muted);
+  --astro-code-token-punctuation: var(--text-muted);
+  --astro-code-token-link: var(--accent-text);
+}

@@ -1,0 +1,7 @@
+# pnpm's settings for the docs site, a package of its own: `mise run install:docs`
+# runs pnpm install in this folder.
+engineStrict: true
+allowBuilds:
+  esbuild: true
+  # Its script only switches to Vue 2 builds; Scalar uses Vue 3, the default.
+  vue-demi: false

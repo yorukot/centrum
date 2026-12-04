@@ -1,0 +1,57 @@
+---
+// The theme follows the system until someone picks one: each press steps
+// System, Light, Dark. The choice is kept in this browser (localStorage
+// "theme"); the script in Base.astro applies it before the first paint, as
+// the data-theme attribute that the tokens follow.
+import Icon from './Icon.astro';
+---
+
+<button
+  type="button"
+  id="theme-toggle"
+  class="flex size-7 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-fg"
+>
+  <span data-mode="system" class="flex">
+    <Icon name="monitor" />
+  </span>
+  <span data-mode="light" hidden class="flex">
+    <Icon name="sun" />
+  </span>
+  <span data-mode="dark" hidden class="flex">
+    <Icon name="moon" />
+  </span>
+</button>
+
+<script>
+  type Mode = 'system' | 'light' | 'dark';
+  const next: Record<Mode, Mode> = { system: 'light', light: 'dark', dark: 'system' };
+  const button = document.getElementById('theme-toggle')!;
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+
+  // The stored value comes from the browser: anything else means System.
+  function mode(): Mode {
+    const stored = localStorage.getItem('theme');
+    return stored === 'light' || stored === 'dark' ? stored : 'system';
+  }
+
+  function apply() {
+    const current = mode();
+    const dark = current === 'dark' || (current === 'system' && systemDark.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    for (const icon of button.querySelectorAll('[data-mode]')) {
+      icon.toggleAttribute('hidden', icon.getAttribute('data-mode') !== current);
+    }
+    const label = `Theme: ${current}`;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
+  button.addEventListener('click', () => {
+    const chosen = next[mode()];
+    if (chosen === 'system') localStorage.removeItem('theme');
+    else localStorage.setItem('theme', chosen);
+    apply();
+  });
+  systemDark.addEventListener('change', apply);
+  apply();
+</script>

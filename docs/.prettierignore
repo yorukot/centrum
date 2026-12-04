@@ -1,0 +1,7 @@
+# The build's output, which /.gitignore lists too.
+/dist
+/.astro
+
+# Pages follow .editorconfig; Prettier would rewrap their tables.
+src/content
+pnpm-lock.yaml

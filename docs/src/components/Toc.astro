@@ -1,0 +1,66 @@
+---
+// "On this page": the page's second- and third-level headings, on a rail
+// whose marker slides to the section being read (.toc-rail in
+// src/styles/docs.css).
+import type { MarkdownHeading } from 'astro';
+
+interface Props {
+  headings: MarkdownHeading[];
+}
+
+const headings = Astro.props.headings.filter((heading) => heading.depth <= 3);
+---
+
+{headings.length > 0 && (
+  <nav id="toc" aria-labelledby="toc-label">
+    <p id="toc-label" class="pb-2 text-xs font-medium text-faint">
+      On this page
+    </p>
+    <ul class="toc-rail border-l">
+      {headings.map((heading) => (
+        <li>
+          <a
+            href={`#${heading.slug}`}
+            class:list={[
+              '-ml-px block border-l border-transparent py-1 text-sm text-muted hover:text-fg aria-[current=true]:text-fg',
+              heading.depth === 3 ? 'pl-6' : 'pl-3'
+            ]}
+          >
+            {heading.text}
+          </a>
+        </li>
+      ))}
+    </ul>
+  </nav>
+)}
+
+<script>
+  // Mark the section being read: the last heading above a line a little
+  // under the header, or the last heading once the page is scrolled to its
+  // end. The router swaps pages without reloading, so each page that has
+  // headings watches the scroll until the next page replaces it.
+  let watching: AbortController | undefined;
+
+  document.addEventListener('astro:page-load', () => {
+    watching?.abort();
+    const toc = document.getElementById('toc');
+    if (!toc) return;
+    const links = [...toc.querySelectorAll('a')];
+    const headings = links.map((link) =>
+      document.getElementById(decodeURIComponent(link.hash.slice(1)))!
+    );
+    const header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+
+    function update() {
+      const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 1;
+      const current = atEnd
+        ? headings.length - 1
+        : headings.findLastIndex((heading) => heading.getBoundingClientRect().top <= header + 1);
+      links.forEach((link, i) => link.setAttribute('aria-current', String(i === current)));
+    }
+
+    watching = new AbortController();
+    addEventListener('scroll', update, { passive: true, signal: watching.signal });
+    update();
+  });
+</script>

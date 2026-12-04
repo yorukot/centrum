@@ -1,0 +1,100 @@
+---
+// Every page: one surface, with a header across the top. The header's first
+// cell is as wide as the sidebar and ruled like it, so on a page with a
+// sidebar the two read as one column.
+//
+// Moving between pages of the docs doesn't reload them: Astro's router swaps
+// the page and keeps what carries over (transition:persist), so the fonts,
+// the sidebar's scroll and folds, search and the theme toggle stay put, and
+// nothing flashes. Pages don't animate in. The API page loads in full: Scalar
+// mounts once per document.
+import { ClientRouter } from 'astro:transitions';
+import Logo from '../components/Logo.astro';
+import Search from '../components/Search.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
+import '../styles/docs.css';
+
+interface Props {
+  title: string;
+  description?: string;
+  /** The header link that is current. */
+  section: 'docs' | 'api';
+  /** Whether the page has the sidebar below the header's first cell. */
+  sidebar?: boolean;
+}
+
+const { title, description, section, sidebar = false } = Astro.props;
+const sections = [
+  { id: 'docs', href: '/', label: 'Docs' },
+  { id: 'api', href: '/api/', label: 'API' }
+] as const;
+---
+
+<!doctype html>
+<html lang="en" transition:animate="none">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} · Centrum docs</title>
+    {description && <meta name="description" content={description} />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {section === 'docs' && <ClientRouter />}
+    <!-- Sets the theme before the first paint (see ThemeToggle.astro), and
+         again after the router swaps a page in: it replaces <html>'s
+         attributes with the new page's, which have no theme yet. -->
+    <script is:inline>
+      {
+        const apply = () => {
+          const stored = localStorage.getItem('theme');
+          const dark =
+            stored === 'dark' ||
+            (stored !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        };
+        apply();
+        document.addEventListener('astro:after-swap', apply);
+      }
+    </script>
+  </head>
+  <body>
+    <header class="sticky top-0 z-10 flex h-header border-b bg-bg">
+      <div
+        class:list={[
+          'flex shrink-0 items-center gap-2 px-4',
+          sidebar && 'lg:w-sidebar lg:border-r'
+        ]}
+      >
+        <slot name="header-start" />
+        <a href="/" class="flex items-center gap-2">
+          <Logo size={22} wordmark />
+          <span class="text-base text-muted max-sm:hidden">Docs</span>
+        </a>
+      </div>
+      <div class="flex min-w-0 flex-1 items-center gap-4 px-4 lg:px-8">
+        <slot name="header-title" />
+        <div class="ml-auto flex items-center gap-3">
+          <nav aria-label="Sections" class="flex items-center gap-4 text-base">
+            {sections.map((link) => (
+              <a
+                href={link.href}
+                aria-current={link.id === section ? 'page' : undefined}
+                class:list={[
+                  link.id === section ? 'font-medium text-fg' : 'text-muted hover:text-fg'
+                ]}
+              >
+                {link.label}
+              </a>
+            ))}
+          </nav>
+          <div transition:persist="search" class="contents">
+            <Search />
+          </div>
+          <div transition:persist="theme" class="contents">
+            <ThemeToggle />
+          </div>
+        </div>
+      </div>
+    </header>
+    <slot />
+  </body>
+</html>

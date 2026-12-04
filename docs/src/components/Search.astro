@@ -1,0 +1,64 @@
+---
+// Search: the button, or Ctrl K (⌘K on a Mac) or /, opens a dialog that
+// searches every section of every page. src/lib/search.ts runs it, from the
+// index at /search.json (src/pages/search.json.ts).
+import Icon from './Icon.astro';
+---
+
+<button
+  type="button"
+  id="search-open"
+  aria-haspopup="dialog"
+  class="flex h-8 items-center gap-2 rounded-md text-base text-muted hover:text-fg max-md:w-8 max-md:justify-center md:w-search md:border md:border-border-strong md:px-2"
+>
+  <Icon name="search" />
+  <span class="max-md:sr-only">Search</span>
+  <kbd
+    id="search-shortcut"
+    class="ml-auto rounded-sm border px-1 font-sans text-xs text-faint max-md:hidden"
+  >
+    Ctrl K
+  </kbd>
+</button>
+
+<dialog id="search" closedby="any" aria-label="Search the docs" class="search-dialog">
+  <div class="flex items-center gap-2 border-b px-4 py-2">
+    <Icon name="search" class="text-faint" />
+    <input
+      id="search-input"
+      type="text"
+      role="combobox"
+      aria-expanded="false"
+      aria-controls="search-results"
+      aria-autocomplete="list"
+      autocomplete="off"
+      spellcheck="false"
+      placeholder="Search the docs"
+      class="h-8 min-w-0 flex-1 bg-transparent text-doc-body outline-none placeholder:text-faint"
+    />
+  </div>
+  <div
+    id="search-results"
+    role="listbox"
+    aria-label="Results"
+    hidden
+    class="min-h-0 flex-1 overflow-y-auto p-2"
+  ></div>
+  <p id="search-empty" hidden class="px-4 py-6 text-center text-base text-muted"></p>
+  <footer class="flex items-center gap-4 border-t px-4 py-2 text-xs text-faint max-md:hidden">
+    <span class="flex items-center gap-1">
+      <Icon name="arrow-up" class="size-3.5" />
+      <Icon name="arrow-down" class="size-3.5" />
+      to move
+    </span>
+    <span class="flex items-center gap-1">
+      <Icon name="corner-down-left" class="size-3.5" />
+      to open
+    </span>
+    <span>Esc to close</span>
+  </footer>
+</dialog>
+
+<script>
+  import '../lib/search';
+</script>

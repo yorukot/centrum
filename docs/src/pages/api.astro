@@ -1,0 +1,57 @@
+---
+// The API reference: Scalar, drawn from openapi.yaml at the repository's
+// root, in the docs' header and colors. It is read-only: its request tester
+// and API client are off, since the API sends no CORS headers and the browser
+// would block their requests from this site (see docs/AGENTS.md).
+import Base from '../layouts/Base.astro';
+---
+
+<Base title="API" description="Every endpoint of the Centrum API." section="api">
+  <p slot="header-title" class="text-base max-md:hidden">
+    API reference
+  </p>
+  <main id="api-reference" class="min-h-below-header"></main>
+</Base>
+
+<script>
+  import { createApiReference } from '@scalar/api-reference';
+  import '@scalar/api-reference/style.css';
+  import spec from '../../../openapi.yaml?raw';
+  import '../styles/scalar.css';
+
+  const root = document.documentElement;
+  const darkModeState = () => (root.dataset.theme === 'dark' ? 'dark' : 'light');
+
+  const reference = createApiReference('#api-reference', {
+    content: spec,
+    // The spec's server is relative (/api/v1, on the web app's origin); the
+    // examples resolve it against the API that `mise run dev:server` serves.
+    baseServerURL: 'http://localhost:8080',
+    // A reference, not a client: no "Test request" button, and no button
+    // that opens Scalar's API client.
+    hideTestRequestButton: true,
+    hideClientButton: true,
+    // Colors and fonts come from the design tokens (src/styles/scalar.css),
+    // and the theme from the docs' toggle.
+    theme: 'none',
+    withDefaultFonts: false,
+    hideDarkModeToggle: true,
+    forceDarkModeState: darkModeState(),
+    // Ctrl K is the site's search, on every page; Scalar's own search of the
+    // API takes Ctrl J.
+    searchHotKey: 'j',
+    // Nothing leaves this machine: no AI agent (it would upload the spec), no
+    // telemetry, no developer toolbar.
+    agent: { disabled: true },
+    telemetry: false,
+    showDeveloperTools: 'never'
+  });
+
+  // updateConfiguration replaces the whole configuration.
+  new MutationObserver(() => {
+    reference.updateConfiguration({
+      ...reference.getConfiguration(),
+      forceDarkModeState: darkModeState()
+    });
+  }).observe(root, { attributeFilter: ['data-theme'] });
+</script>

@@ -1,0 +1,26 @@
+---
+// Where the page is, in the header: its group, then its title.
+interface Props {
+  /** The page's group in the sidebar; null for the pages at the top. */
+  group: string | null;
+  title: string;
+}
+
+const { group, title } = Astro.props;
+---
+
+<nav aria-label="Breadcrumb" class="min-w-0 max-md:hidden">
+  <ol class="flex items-center gap-2 text-base">
+    {group && (
+      <li class="flex shrink-0 items-center gap-2 text-muted">
+        {group}
+        <span aria-hidden="true" class="text-faint">
+          /
+        </span>
+      </li>
+    )}
+    <li aria-current="page" class="truncate">
+      {title}
+    </li>
+  </ol>
+</nav>

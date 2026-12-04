@@ -1,0 +1,85 @@
+---
+// The pages at the top, each with its icon, then a group for each folder,
+// which folds. The current page is styled by its aria-current, which
+// Doc.astro moves when the router swaps in another page. Only the group of
+// the page being read starts open, so the sidebar reads as an outline. A
+// group that opens stays open on the next page while this tab is open
+// (sessionStorage "sidebar-open"), as in Starlight.
+import { docHref, type Nav } from '../lib/nav';
+import Icon from './Icon.astro';
+
+interface Props {
+  nav: Nav;
+  /** The page being read, marked as current. */
+  currentId: string;
+}
+
+const { nav, currentId } = Astro.props;
+const row = 'flex h-8 items-center gap-2 rounded-md px-2 text-base';
+---
+
+<nav aria-label="Pages" class="sidebar flex flex-col gap-px">
+  {nav.top.map(({ doc, icon }) => (
+    <a
+      href={docHref(doc)}
+      aria-current={doc.id === currentId ? 'page' : undefined}
+      class:list={[
+        row,
+        'group text-muted hover:bg-surface-hover hover:text-fg aria-[current=page]:bg-surface-active aria-[current=page]:font-medium aria-[current=page]:text-fg'
+      ]}
+    >
+      <Icon name={icon} class="text-muted group-aria-[current=page]:text-fg" />
+      <span class="truncate">{doc.data.title}</span>
+    </a>
+  ))}
+  {nav.groups.map((group, i) => (
+    <details
+      open={group.docs.some((doc) => doc.id === currentId)}
+      data-folder={group.folder}
+      class:list={[i === 0 && 'mt-4']}
+    >
+      <summary class:list={[row, 'cursor-pointer text-muted hover:bg-surface-hover hover:text-fg']}>
+        <Icon name={group.icon} class="text-muted" />
+        <span class="flex-1 truncate">{group.label}</span>
+        <Icon name="chevron-down" class="chevron size-3.5 text-faint" />
+      </summary>
+      <div class="ml-4 flex flex-col border-l py-1">
+        {group.docs.map((doc) => (
+          <a
+            href={docHref(doc)}
+            aria-current={doc.id === currentId ? 'page' : undefined}
+            class="-ml-px flex min-h-8 items-center border-l border-transparent py-1 pr-2 pl-3 text-base text-muted hover:border-border-strong hover:text-fg aria-[current=page]:border-fg aria-[current=page]:font-medium aria-[current=page]:text-fg"
+          >
+            {doc.data.title}
+          </a>
+        ))}
+      </div>
+    </details>
+  ))}
+</nav>
+<!-- Before the first paint, so an open group doesn't slide open. -->
+<script is:inline>
+  {
+    const key = 'sidebar-open';
+    // The stored value comes from the browser: anything but a list means none.
+    const stored = () => {
+      try {
+        const value = JSON.parse(sessionStorage.getItem(key));
+        return Array.isArray(value) ? value : [];
+      } catch {
+        return [];
+      }
+    };
+    const nav = document.currentScript.previousElementSibling;
+    for (const group of nav.querySelectorAll('details')) {
+      const folder = group.dataset.folder;
+      if (stored().includes(folder)) group.open = true;
+      // A group that starts open fires toggle too, so the current page's
+      // group is kept open as well, as if it had been opened.
+      group.addEventListener('toggle', () => {
+        const open = stored().filter((name) => name !== folder);
+        sessionStorage.setItem(key, JSON.stringify(group.open ? [...open, folder] : open));
+      });
+    }
+  }
+</script>

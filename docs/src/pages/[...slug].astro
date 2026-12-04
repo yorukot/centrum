@@ -1,0 +1,20 @@
+---
+import { render } from 'astro:content';
+import Doc from '../layouts/Doc.astro';
+import { getNav, navDocs } from '../lib/nav';
+
+export async function getStaticPaths() {
+  const nav = await getNav();
+  return navDocs(nav).map((doc) => ({
+    params: { slug: doc.id === 'index' ? undefined : doc.id },
+    props: { doc, nav }
+  }));
+}
+
+const { doc, nav } = Astro.props;
+const { Content, headings } = await render(doc);
+---
+
+<Doc doc={doc} nav={nav} headings={headings}>
+  <Content />
+</Doc>

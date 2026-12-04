@@ -1,0 +1,37 @@
+---
+// The pages before and after this one, in the sidebar's order, as two cards.
+import { docHref, type Doc } from '../lib/nav';
+import Icon from './Icon.astro';
+
+interface Props {
+  prev?: Doc;
+  next?: Doc;
+}
+
+const { prev, next } = Astro.props;
+const card =
+  'flex flex-col gap-1 rounded-md border p-4 hover:border-border-strong hover:bg-surface-hover';
+---
+
+{(prev || next) && (
+  <nav aria-label="Previous and next" class="mt-section grid gap-4 sm:grid-cols-2">
+    {prev && (
+      <a href={docHref(prev)} rel="prev" class={card}>
+        <span class="flex items-center gap-1 text-xs font-medium text-muted">
+          <Icon name="chevron-left" class="size-3.5" />
+          Previous
+        </span>
+        <span class="text-base font-medium">{prev.data.title}</span>
+      </a>
+    )}
+    {next && (
+      <a href={docHref(next)} rel="next" class:list={[card, 'items-end text-right sm:col-start-2']}>
+        <span class="flex items-center gap-1 text-xs font-medium text-muted">
+          Next
+          <Icon name="chevron-right" class="size-3.5" />
+        </span>
+        <span class="text-base font-medium">{next.data.title}</span>
+      </a>
+    )}
+  </nav>
+)}

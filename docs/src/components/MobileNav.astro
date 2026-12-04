@@ -1,0 +1,26 @@
+---
+// On narrow screens the sidebar is hidden; this button opens it as a popover
+// along the left edge, which closes on Esc or a click outside it.
+import type { Nav } from '../lib/nav';
+import Icon from './Icon.astro';
+import Sidebar from './Sidebar.astro';
+
+interface Props {
+  nav: Nav;
+  currentId: string;
+}
+
+const { nav, currentId } = Astro.props;
+---
+
+<button
+  type="button"
+  popovertarget="mobile-nav"
+  aria-label="Pages"
+  class="flex size-7 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-fg lg:hidden"
+>
+  <Icon name="panel-left" />
+</button>
+<div id="mobile-nav" popover class="mobile-nav">
+  <Sidebar nav={nav} currentId={currentId} />
+</div>

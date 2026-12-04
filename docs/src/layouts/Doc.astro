@@ -1,0 +1,159 @@
+---
+// A page of the docs: the sidebar, the page, and on wide screens its table
+// of contents, all on the one surface.
+import type { MarkdownHeading } from 'astro';
+import Breadcrumb from '../components/Breadcrumb.astro';
+import Icon from '../components/Icon.astro';
+import MobileNav from '../components/MobileNav.astro';
+import PrevNext from '../components/PrevNext.astro';
+import Sidebar from '../components/Sidebar.astro';
+import Toc from '../components/Toc.astro';
+import { docGroup, neighbours, type Doc, type Nav } from '../lib/nav';
+import Base from './Base.astro';
+
+interface Props {
+  doc: Doc;
+  nav: Nav;
+  headings: MarkdownHeading[];
+}
+
+const { doc, nav, headings } = Astro.props;
+const { title, description, code } = doc.data;
+const { prev, next } = neighbours(nav, doc);
+---
+
+<Base title={title} description={description} section="docs" sidebar>
+  <MobileNav slot="header-start" nav={nav} currentId={doc.id} />
+  <Breadcrumb slot="header-title" group={docGroup(doc)} title={title} />
+  <div class="flex">
+    <aside
+      id="sidebar"
+      transition:persist="sidebar"
+      class="sticky top-header hidden h-below-header w-sidebar shrink-0 overflow-y-auto border-r px-3 py-6 lg:block"
+    >
+      <Sidebar nav={nav} currentId={doc.id} />
+    </aside>
+    <div class="flex min-w-0 flex-1 justify-center gap-section px-4 md:px-8">
+      <main class="min-w-0 max-w-article flex-1 py-8 lg:py-section">
+        <h1 class="font-serif text-doc-title">{title}</h1>
+        {description && <p class="mt-3 text-doc-lead text-muted">{description}</p>}
+        <div class="prose mt-8">
+          <slot />
+        </div>
+        {code && code.length > 0 && (
+          <section aria-labelledby="code-label" class="mt-section border-t pt-4">
+            <h2 id="code-label" class="text-xs font-medium text-muted">
+              Code this page explains
+            </h2>
+            <ul class="mt-2 flex flex-wrap gap-2">
+              {code.map((path) => (
+                <li>
+                  <code class="rounded-sm bg-bg-muted px-1 font-mono text-xs">{path}</code>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <PrevNext prev={prev} next={next} />
+      </main>
+      <aside class="sticky top-header hidden max-h-below-header w-toc shrink-0 self-start overflow-y-auto py-section xl:block">
+        <Toc headings={headings} />
+      </aside>
+    </div>
+  </div>
+  <template id="copy-code">
+    <div class="code-block">
+      <button
+        type="button"
+        aria-label="Copy code"
+        class="copy flex size-7 items-center justify-center rounded-md border bg-surface text-muted hover:text-fg"
+      >
+        <span data-copied="false" class="flex">
+          <Icon name="copy" />
+        </span>
+        <span data-copied="true" hidden class="flex">
+          <Icon name="check" />
+        </span>
+      </button>
+    </div>
+  </template>
+</Base>
+
+<script>
+  import { drawDiagrams } from '../lib/mermaid';
+
+  // The router keeps the sidebar from page to page (transition:persist), so
+  // it marks the page now being read, opens its group, and centers it when
+  // it's out of view.
+  function showCurrentPage(sidebar: HTMLElement) {
+    let current: HTMLAnchorElement | undefined;
+    for (const link of sidebar.querySelectorAll('a')) {
+      if (link.pathname === location.pathname) {
+        link.setAttribute('aria-current', 'page');
+        current = link;
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    }
+    // Every page is in the sidebar; the pages at the top have no group.
+    const group = current!.closest('details');
+    if (group) group.open = true;
+    const view = sidebar.getBoundingClientRect();
+    const { top, bottom } = current!.getBoundingClientRect();
+    if (top < view.top || bottom > view.bottom) {
+      sidebar.scrollTop += top - view.top - sidebar.clientHeight / 2;
+    }
+  }
+
+  function showCopied(button: HTMLButtonElement, copied: boolean) {
+    for (const icon of button.querySelectorAll('[data-copied]')) {
+      icon.toggleAttribute('hidden', icon.getAttribute('data-copied') !== String(copied));
+    }
+    button.setAttribute('aria-label', copied ? 'Copied' : 'Copy code');
+  }
+
+  // The Clipboard API needs a secure context: https, or localhost. Opened over
+  // http at another address, such as a Tailscale IP, the page copies a
+  // selection of the block instead.
+  async function copy(pre: Element) {
+    if (isSecureContext) return navigator.clipboard.writeText(pre.textContent);
+    const selection = getSelection()!;
+    selection.selectAllChildren(pre);
+    document.execCommand('copy');
+    selection.removeAllRanges();
+  }
+
+  // Give each code block a copy button: wrap the block with the template's
+  // .code-block, so the button stays put while the code scrolls sideways.
+  function addCopyButtons() {
+    const template = document.getElementById('copy-code') as HTMLTemplateElement;
+    for (const pre of document.querySelectorAll('.prose pre.astro-code')) {
+      const block = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+      const button = block.querySelector('button')!;
+      pre.replaceWith(block);
+      block.prepend(pre);
+      button.addEventListener('click', async () => {
+        await copy(pre);
+        showCopied(button, true);
+        setTimeout(() => showCopied(button, false), 1500);
+      });
+    }
+  }
+
+  // Moving the sidebar into the next page resets its scroll, so the scroll is
+  // carried over the swap, before the next page shows.
+  let sidebarScroll = 0;
+  document.addEventListener('astro:before-swap', () => {
+    sidebarScroll = document.getElementById('sidebar')!.scrollTop;
+  });
+  document.addEventListener('astro:after-swap', () => {
+    document.getElementById('sidebar')!.scrollTop = sidebarScroll;
+  });
+
+  // On the first page, and on each page the router swaps in.
+  document.addEventListener('astro:page-load', () => {
+    showCurrentPage(document.getElementById('sidebar')!);
+    addCopyButtons();
+    drawDiagrams();
+  });
+</script>
