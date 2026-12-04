@@ -1,0 +1,35 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Backend
+/backend/bin/
+/backend/data/
+/backend/tmp/
+*.test
+*.out
+coverage.*
+
+# Frontend (frontend/ may add its own .gitignore)
+node_modules/
+/frontend/build/
+/frontend/.svelte-kit/
+
+# Runtime data
+/data/
+
+# Docs site (docs/)
+/docs/dist/
+/docs/.astro/
+
+# Notes, research and handoffs, kept out of git (see AGENTS.md, "Docs")
+/tmp/

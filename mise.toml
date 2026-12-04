@@ -1,0 +1,269 @@
+[tools]
+go = "1.27.1" # the go directive in backend/go.mod
+node = "26.8.1" # the web app, the docs site, and @redocly/cli
+pnpm = "11.9.0" # packageManager in frontend/package.json and docs/package.json
+"npm:@redocly/cli" = "2.87.0"
+sqlc = "1.31.1"
+"aqua:pressly/goose" = "3.30.1"
+
+[env]
+# The development settings that backend/.env.example documents. Each task can
+# run without the file. The root .env is the Compose stack's configuration,
+# which docker compose reads itself.
+_.file = "backend/.env"
+# Claude Code loads the agent skills in .agents/skills as a plugin, so the
+# repository needs no .claude/ directory; other agents read .agents/skills
+# directly. Set when mise is activated in the shell that starts Claude Code, or
+# with `mise x -- claude`.
+CLAUDE_CODE_PLUGIN_DIRS = "{{config_root}}/.agents"
+# Turns off the usage data that skill CLIs (modern-web-guidance, skills) send.
+# Claude Code reads it too and turns off its own.
+DISABLE_TELEMETRY = "1"
+# Astro (docs/) reads only its own variable for the same.
+ASTRO_TELEMETRY_DISABLED = "1"
+# The development PostgreSQL from compose.dev.yaml. dev:server, db:migrate and
+# db:status use DEV_DATABASE_URL, and the Go tests create their throwaway
+# databases through TEST_DATABASE_URL. Set either in your shell to use another.
+DEV_DATABASE_URL = "{{ env.DEV_DATABASE_URL | default(value='postgres://centrum:centrum@localhost:55432/centrum?sslmode=disable') }}"
+TEST_DATABASE_URL = "{{ env.TEST_DATABASE_URL | default(value=env.DEV_DATABASE_URL) }}"
+
+# ---------------------------------------------------------------------------
+# Code generation
+# ---------------------------------------------------------------------------
+
+[tasks."gen"]
+description = "Regenerate everything generated (commit the results)"
+depends = ["gen:api", "gen:db", "gen:agents"]
+
+[tasks."gen:api"]
+description = "Generate the web app's API types, frontend/src/lib/api/schema.d.ts, from openapi.yaml"
+dir = "{{config_root}}/frontend"
+run = "pnpm run openapi:types"
+
+[tasks."gen:db"]
+description = "Generate backend/internal/store from the migrations and the queries with sqlc"
+dir = "{{config_root}}/backend"
+run = "sqlc generate"
+
+[tasks."gen:agents"]
+description = "Copy the agent manual and the centrum helper from integrations/ into the server, which embeds them"
+dir = "{{config_root}}/backend"
+run = "go generate ./internal/agent/agentsmd"
+
+[tasks."check:gen"]
+description = "Fail if the committed generated files are not up to date with their sources"
+depends = ["gen"]
+run = """
+changed=$(git status --porcelain -- 'backend/internal/store/*.go' \
+  frontend/src/lib/api/schema.d.ts \
+  backend/internal/agent/agentsmd/AGENTS.md.tmpl \
+  backend/internal/agent/agentsmd/centrum.sh)
+if [ -n "$changed" ]; then
+  echo "Generated files are out of date. Run 'mise run gen' and commit the result:"
+  echo "$changed"
+  exit 1
+fi
+"""
+
+# ---------------------------------------------------------------------------
+# Lint, format, and test
+# ---------------------------------------------------------------------------
+
+[tasks."lint"]
+description = "Run all linters"
+depends = ["lint:api", "lint:go", "lint:web", "lint:docs"]
+
+[tasks."lint:api"]
+description = "Validate openapi.yaml with Redocly"
+run = "redocly lint openapi.yaml"
+
+[tasks."lint:go"]
+description = "Check the Go server with go vet"
+dir = "{{config_root}}/backend"
+run = "go vet ./..."
+
+[tasks."lint:web"]
+description = "Type-check (svelte-check), format-check (Prettier), and lint (ESLint) the web app"
+dir = "{{config_root}}/frontend"
+run = ["pnpm run check", "pnpm run lint"]
+
+[tasks."lint:docs"]
+description = "Type-check (astro check) and format-check (Prettier) the docs site"
+depends = ["install:docs"]
+dir = "{{config_root}}/docs"
+run = ["pnpm run check", "pnpm run lint"]
+
+[tasks."fmt"]
+description = "Format the Go server, the web app, and the docs site"
+depends = ["fmt:go", "fmt:web", "fmt:docs"]
+
+[tasks."fmt:go"]
+description = "Format the Go server with gofmt"
+dir = "{{config_root}}/backend"
+run = "go fmt ./..."
+
+[tasks."fmt:web"]
+description = "Format the web app with Prettier"
+dir = "{{config_root}}/frontend"
+run = "pnpm run format"
+
+[tasks."fmt:docs"]
+description = "Format the docs site with Prettier"
+depends = ["install:docs"]
+dir = "{{config_root}}/docs"
+run = "pnpm run format"
+
+[tasks."test"]
+description = "Run all tests"
+depends = ["test:go"]
+
+[tasks."test:go"]
+description = "Run the Go tests (database tests create throwaway databases on the dev PostgreSQL)"
+dir = "{{config_root}}/backend"
+run = 'CENTRUM_TEST_DATABASE_URL="$TEST_DATABASE_URL" go test ./...'
+
+# ---------------------------------------------------------------------------
+# Git hooks
+# ---------------------------------------------------------------------------
+
+[tasks."pre-push"]
+description = "Check generated files, then lint and test (the git pre-push hook runs this)"
+# gen rewrites the generated files, so check:gen finishes before lint and test
+# read them. lint and test then run in parallel.
+depends = ["check:gen"]
+run = [{ tasks = ["lint", "test"] }]
+
+[tasks."install:hooks"]
+description = "Install the git pre-push hook, which runs mise run pre-push"
+run = "mise generate git-pre-commit --hook pre-push --task pre-push --write"
+
+# ---------------------------------------------------------------------------
+# Local development
+# ---------------------------------------------------------------------------
+
+[tasks."install"]
+description = "Install the packages of the web app and the docs site"
+depends = ["install:web", "install:docs"]
+
+[tasks."install:web"]
+description = "Install the web app's packages"
+dir = "{{config_root}}/frontend"
+run = "pnpm install"
+
+[tasks."install:docs"]
+description = "Install the docs site's packages (docs/ is a pnpm package of its own)"
+dir = "{{config_root}}/docs"
+run = "pnpm install"
+
+[tasks."dev"]
+description = "Start the dev PostgreSQL, then run the API and the web app"
+depends = ["db:up"]
+run = [{ tasks = ["dev:server", "dev:web"] }]
+
+[tasks."dev:server"]
+description = "Run the API on :8080 against the dev database (it applies migrations when it starts)"
+dir = "{{config_root}}/backend"
+# Providers may reach a private address, such as the local CTFd of
+# scripts/dev-ctfd.sh, only with CENTRUM_PROVIDER_ALLOW_PRIVATE.
+run = 'DATABASE_URL="$DEV_DATABASE_URL" CENTRUM_PROVIDER_ALLOW_PRIVATE="${CENTRUM_PROVIDER_ALLOW_PRIVATE:-true}" go run ./cmd/server'
+
+[tasks."build:server"]
+description = "Build the server binary into backend/bin/centrum"
+dir = "{{config_root}}/backend"
+run = "go build -o bin/centrum ./cmd/server"
+
+[tasks."dev:web"]
+description = "Run the web app's dev server on http://localhost:5173, which proxies /api to :8080"
+depends = ["install:web"]
+dir = "{{config_root}}/frontend"
+run = "pnpm run dev"
+
+[tasks."dev:docs"]
+description = "Run the docs site's dev server on http://127.0.0.1:4321"
+depends = ["install:docs"]
+dir = "{{config_root}}/docs"
+run = "pnpm run dev"
+
+[tasks."build:docs"]
+description = "Build the docs site into docs/dist; fails on a page whose frontmatter is wrong"
+depends = ["install:docs"]
+dir = "{{config_root}}/docs"
+run = "pnpm run build"
+
+[tasks."preview:docs"]
+description = "Build the docs site and serve the build on http://127.0.0.1:4321"
+depends = ["build:docs"]
+dir = "{{config_root}}/docs"
+run = "pnpm run preview"
+
+[tasks."db:up"]
+description = "Start the dev PostgreSQL on localhost:55432 and wait until it is healthy"
+run = "docker compose -f compose.dev.yaml up --detach --wait"
+
+[tasks."db:down"]
+description = "Stop the dev PostgreSQL (keeps its data volume)"
+run = "docker compose -f compose.dev.yaml down"
+
+[tasks."db:clean"]
+description = "Drop the centrum_test_* and centrum_tmpl_* databases that tests left behind"
+run = '''
+docker compose -f compose.dev.yaml exec -T postgres psql -U centrum -d centrum -Atc \
+  "SELECT datname FROM pg_database WHERE datname LIKE 'centrum\_test\_%' OR datname LIKE 'centrum\_tmpl\_%'" |
+  while read -r db; do
+    if [ -n "$db" ]; then
+      echo "dropping $db"
+      docker compose -f compose.dev.yaml exec -T postgres psql -U centrum -d centrum -qc "DROP DATABASE \"$db\" WITH (FORCE)" || true
+    fi
+  done
+true
+'''
+
+[tasks."db:migrate"]
+description = "Start the dev PostgreSQL and apply pending migrations (the server also applies them when it starts)"
+depends = ["db:up"]
+dir = "{{config_root}}/backend"
+# -allow-missing applies a lower version after a higher one, as the server does.
+run = 'goose -dir migrations -allow-missing postgres "$DEV_DATABASE_URL" up'
+
+[tasks."db:status"]
+description = "Show which migrations the dev database has applied"
+dir = "{{config_root}}/backend"
+run = 'goose -dir migrations postgres "$DEV_DATABASE_URL" status'
+
+[tasks."db:new"]
+description = "Create a migration, such as: mise run db:new add_challenge_hints 00505"
+usage = '''
+arg "<name>" help="The migration's name, in snake_case"
+arg "<version>" help="The next free number in your range (the docs site's database/migrations.md, Numbers)"
+'''
+run = '''
+f="backend/migrations/${usage_version}_${usage_name}.sql"
+if [ -e "$f" ]; then
+  echo "$f exists"
+  exit 1
+fi
+printf -- '-- +goose Up\n-- +goose StatementBegin\n\n-- +goose StatementEnd\n\n-- +goose Down\n-- +goose StatementBegin\n\n-- +goose StatementEnd\n' > "$f"
+echo "created $f"
+'''
+
+# ---------------------------------------------------------------------------
+# The full stack (compose.yaml)
+# ---------------------------------------------------------------------------
+
+[tasks."up"]
+description = "Build and start the full stack: PostgreSQL, the backend, the frontend, and Caddy"
+run = '''
+if [ ! -f .env ]; then
+  echo ".env is missing: cp .env.example .env, then set CENTRUM_SECRET_KEY (openssl rand -base64 32)"
+  exit 1
+fi
+docker compose -f compose.yaml up --detach --build --wait
+'''
+
+[tasks."down"]
+description = "Stop the full stack (keeps the database, artifact, and certificate volumes)"
+run = "docker compose -f compose.yaml down"
+
+[tasks."logs"]
+description = "Follow the full stack's logs"
+run = "docker compose -f compose.yaml logs --follow --tail=100"
