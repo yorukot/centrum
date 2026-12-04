@@ -1,0 +1,62 @@
+# sqlc configuration. Regenerate with `mise run gen:db` (sqlc generate).
+# Schema = goose migrations (Down sections are ignored); queries live in
+# internal/store/queries/<domain>.sql and generate into package store.
+#
+# Type mapping (docs/src/content/docs/database/queries.md, "sqlc"):
+#   uuid         -> uuid.UUID      (nullable: *uuid.UUID)
+#   timestamptz  -> time.Time      (nullable: *time.Time)
+#   jsonb        -> json.RawMessage
+#   other NULLable columns -> pointers (*string, *int32, *int64, *bool)
+version: "2"
+sql:
+  - engine: postgresql
+    schema: migrations
+    queries: internal/store/queries
+    gen:
+      go:
+        package: store
+        out: internal/store
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_empty_slices: true
+        emit_json_tags: false
+        overrides:
+          - db_type: uuid
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+              pointer: true
+          - db_type: timestamptz
+            go_type:
+              import: time
+              type: Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              import: time
+              type: Time
+              pointer: true
+          - db_type: pg_catalog.timestamptz
+            go_type:
+              import: time
+              type: Time
+          - db_type: pg_catalog.timestamptz
+            nullable: true
+            go_type:
+              import: time
+              type: Time
+              pointer: true
+          - db_type: jsonb
+            go_type:
+              import: encoding/json
+              type: RawMessage
+          - db_type: jsonb
+            nullable: true
+            go_type:
+              import: encoding/json
+              type: RawMessage
