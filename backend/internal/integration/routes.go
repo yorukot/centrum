@@ -15,12 +15,18 @@ import (
 	"github.com/yorukot/centrum/backend/internal/domain"
 	"github.com/yorukot/centrum/backend/internal/httpapi"
 	"github.com/yorukot/centrum/backend/internal/store"
+	"github.com/yorukot/centrum/backend/internal/tunnel"
 )
 
 // Register mounts the integration endpoints.
 func Register(rt httpapi.Routers, d *app.Deps) {
 	h := &handler{d: d}
-	rt.Human.Put("/competitions/{competitionId}/integration", h.put) // updateCompetitionIntegration (admin)
+	rt.Human.Put("/competitions/{competitionId}/integration", h.put)       // updateCompetitionIntegration (admin)
+	rt.Human.Get("/competitions/{competitionId}/tunnels", h.listTunnels)   // listCompetitionTunnels
+	rt.Human.Post("/competitions/{competitionId}/tunnels", h.createTunnel) // createCompetitionTunnel (admin)
+	rt.Human.Patch("/tunnels/{tunnelId}", h.updateTunnel)                  // updateTunnel (admin)
+	rt.Human.Delete("/tunnels/{tunnelId}", h.deleteTunnel)                 // deleteTunnel (admin)
+	rt.Human.Get("/tunnels/{tunnelId}/config", h.getTunnelConfig)          // getTunnelConfig (admin)
 }
 
 type handler struct {
@@ -76,10 +82,19 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 	if v.Failed(w, r) {
 		return
 	}
-	cfg := ProviderConfig(res)
-	info, err := Verify(ctx, h.d, domain.ProviderKind(comp.ProviderKind), cfg)
+	defer Lock(comp.ID)()
+	t, err := h.d.Queries.TunnelForServer(ctx, comp.ID)
+	if err != nil && !db.IsNoRows(err) {
+		httpapi.Internal(w, r, err)
+		return
+	}
+	var server *store.Tunnel
+	if err == nil {
+		server = &t
+	}
+	info, err := h.verifyIntegration(ctx, comp, ProviderConfig(res), server)
 	if err != nil {
-		httpapi.WriteError(w, r, http.StatusUnprocessableEntity, httpapi.ProblemProviderError, ProblemDetail(err))
+		writeProviderError(w, r, err)
 		return
 	}
 	sealed, err := Seal(h.d.Secrets, comp.ID, res.Credentials)
@@ -121,6 +136,22 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 	}
 	Forget(comp.ID)
 	httpapi.WriteJSON(w, http.StatusOK, RowToAPI(row))
+}
+
+// verifyIntegration verifies cfg, through the competition's server tunnel t
+// when it has one: its running connection closes first, and the check opens
+// its own. The caller holds Lock.
+func (h *handler) verifyIntegration(ctx context.Context, comp store.Competition, cfg provider.Config, t *store.Tunnel) (provider.CompetitionInfo, error) {
+	kind := domain.ProviderKind(comp.ProviderKind)
+	if t == nil {
+		return Verify(ctx, h.d, kind, cfg)
+	}
+	tc, err := tunnel.OpenConfig(h.d.Secrets, t.ID, t.EncryptedConfig)
+	if err != nil {
+		return provider.CompetitionInfo{}, &provider.Error{Kind: provider.ErrAuth, Message: tunnel.ErrConfigUnreadable.Error(), Err: err}
+	}
+	Forget(comp.ID)
+	return VerifyVia(ctx, h.d, kind, cfg, domain.TunnelKind(t.Kind), tc)
 }
 
 // StoreProviderInfo writes the provider-reported standing (NULL when not

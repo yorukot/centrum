@@ -48,7 +48,7 @@ func newHTTPClients(cfg provider.Config, base *url.URL) (api, noRedirect *http.C
 	if cfg.HTTPClient != nil && cfg.HTTPClient.Transport != nil {
 		transport = cfg.HTTPClient.Transport
 	} else {
-		transport = cfg.Network.Transport(cfg.VerifyTLS, timeoutOf(cfg))
+		transport = cfg.Network.Transport(cfg.VerifyTLS, timeoutOf(cfg), cfg.Dial)
 	}
 	api = &http.Client{
 		Transport: transport,

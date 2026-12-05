@@ -30,6 +30,13 @@ type state struct {
 	Workers map[string]workerState `json:"workers"`
 	// Solved: challenge ID -> solved, for the challenges with workers.
 	Solved map[string]bool `json:"solved,omitempty"`
+	// Tunnels: tunnel ID -> the supervisor's tunnels as last told.
+	Tunnels map[string]tunnelState `json:"tunnels,omitempty"`
+}
+
+type tunnelState struct {
+	Name      string    `json:"name"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type workerState struct {
@@ -112,7 +119,7 @@ func Checkin(ctx context.Context, d *app.Deps, supID uuid.UUID) (api.MyFleetChec
 // diff returns the state for fleet and, when prev is usable, the events
 // between prev and fleet.
 func diff(prev *state, usable bool, fleet api.Fleet, now time.Time) (state, []api.FleetEvent) {
-	next := state{V: stateVersion, Workers: map[string]workerState{}, Solved: map[string]bool{}}
+	next := state{V: stateVersion, Workers: map[string]workerState{}, Solved: map[string]bool{}, Tunnels: map[string]tunnelState{}}
 	events := []api.FleetEvent{}
 	names := map[string]string{} // challenge ID -> name, for messages
 	for _, w := range fleet.Workers {
@@ -187,8 +194,29 @@ func diff(prev *state, usable bool, fleet api.Fleet, now time.Time) (state, []ap
 			add(api.FleetRecovered, w.Name+" is active again.", w, cid)
 		}
 	}
+	for _, t := range fleet.Tunnels {
+		id := t.ID.String()
+		next.Tunnels[id] = tunnelState{Name: t.Name, UpdatedAt: t.UpdatedAt}
+		if !usable {
+			continue
+		}
+		switch old, known := prev.Tunnels[id]; {
+		case !known:
+			add(api.FleetTunnelChanged, fmt.Sprintf("The %s tunnel %s for %s was assigned to you. Connect it: vpn up.",
+				t.Kind, t.Name, t.CompetitionName), nil, nil)
+		case !old.UpdatedAt.Equal(t.UpdatedAt):
+			add(api.FleetTunnelChanged, fmt.Sprintf("The tunnel %s for %s changed. Connect it again: vpn up.",
+				t.Name, t.CompetitionName), nil, nil)
+		}
+	}
 	if !usable {
 		return next, events
+	}
+	for id, old := range prev.Tunnels {
+		if _, ok := next.Tunnels[id]; !ok {
+			add(api.FleetTunnelChanged, fmt.Sprintf("The tunnel %s is no longer yours. Take it down: vpn up takes down "+
+				"the tunnels you no longer have.", old.Name), nil, nil)
+		}
 	}
 	for id, old := range prev.Workers {
 		if _, ok := next.Workers[id]; !ok {

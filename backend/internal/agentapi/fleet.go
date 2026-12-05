@@ -11,11 +11,13 @@ import (
 
 	"github.com/yorukot/centrum/backend/internal/activity"
 	"github.com/yorukot/centrum/backend/internal/api"
+	"github.com/yorukot/centrum/backend/internal/db"
 	"github.com/yorukot/centrum/backend/internal/domain"
 	"github.com/yorukot/centrum/backend/internal/httpapi"
 	"github.com/yorukot/centrum/backend/internal/message"
 	"github.com/yorukot/centrum/backend/internal/store"
 	"github.com/yorukot/centrum/backend/internal/supervisor"
+	"github.com/yorukot/centrum/backend/internal/tunnel"
 )
 
 // The supervisor layer: /me/fleet/... for supervisors' tokens only (workers
@@ -34,6 +36,7 @@ func registerFleet(rt chi.Router, h *handler) {
 	rt.Put("/me/fleet/workers/{workerRef}/health", h.fleetHealth)         // setMyFleetWorkerHealth
 	rt.Put("/me/fleet/workers/{workerRef}/assignment", h.fleetMove)       // moveMyFleetWorker
 	rt.Post("/me/fleet/workers/{workerRef}/archive", h.fleetArchive)      // archiveMyFleetWorker
+	rt.Get("/me/fleet/tunnels/{tunnelId}", h.fleetTunnel)                 // getMyFleetTunnel
 }
 
 // self loads the calling supervisor.
@@ -229,6 +232,35 @@ func (h *handler) fleetWorkerFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// fleetTunnel answers a tunnel assigned to the caller, with its secret
+// config; any other tunnel is 404.
+func (h *handler) fleetTunnel(w http.ResponseWriter, r *http.Request) {
+	id, ok := httpapi.PathUUID(w, r, "tunnelId")
+	if !ok {
+		return
+	}
+	row, err := h.d.Queries.TunnelGetForSupervisor(r.Context(), store.TunnelGetForSupervisorParams{
+		ID: id, SupervisorID: httpapi.MustPrincipal(r).AgentID,
+	})
+	if db.IsNoRows(err) {
+		httpapi.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		httpapi.Internal(w, r, err)
+		return
+	}
+	cfg, err := tunnel.OpenConfig(h.d.Secrets, row.Tunnel.ID, row.Tunnel.EncryptedConfig)
+	if err != nil {
+		httpapi.Conflict(w, r, httpapi.ProblemConflict, tunnel.ErrConfigUnreadable.Error())
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, api.FleetTunnelConfig{
+		FleetTunnel: supervisor.TunnelOf(row.Tunnel, row.CompetitionName),
+		Config:      tunnel.ToAPI(domain.TunnelKind(row.Tunnel.Kind), cfg),
+	})
 }
 
 func (h *handler) fleetHealth(w http.ResponseWriter, r *http.Request) {

@@ -190,7 +190,8 @@ export interface paths {
          *     objective, the 10 most recent findings, and the flags already tried or proposed for the
          *     workspace's challenges with their status and result (newest first, at most 50;
          *     `flag_count` is the total, `GET /me/flags` lists all), so agents do not propose a value
-         *     twice. `409 no-assignment` without an assignment.
+         *     twice. `behind_tunnel` says the competition's hosts are behind a VPN or tunnel that the
+         *     agent's owner or supervisor connects. `409 no-assignment` without an assignment.
          */
         get: operations["getMyChallenge"];
         put?: never;
@@ -357,7 +358,8 @@ export interface paths {
          *     `FleetWorker.dir`). The helper puts at most `max_workers_per_window` (8) panes in one tmux
          *     window and opens `<window>-2`, `<window>-3` and so on for more; which tmux window a worker
          *     runs in is the helper's, not the server's. Workers without an assignment have no folder
-         *     and are not launched. Workers get `403 supervisor-only`.
+         *     and are not launched. `tunnels` lists the tunnels assigned to this supervisor, which it
+         *     connects on its machine (`getMyFleetTunnel`). Workers get `403 supervisor-only`.
          */
         get: operations["getMyFleet"];
         put?: never;
@@ -383,9 +385,10 @@ export interface paths {
          *     (oldest first, at most 30; `more_instructions` says more are waiting), and fleet events
          *     since the previous check-in: a person added, moved, unassigned, archived or renamed a
          *     worker; a challenge with workers was solved; a worker went stale, became active again,
-         *     or has not been seen 5 minutes after its supervisor reported it `starting`. Changes the
-         *     supervisor made itself through `/me/fleet` are not reported back. The first check-in
-         *     reports no events.
+         *     or has not been seen 5 minutes after its supervisor reported it `starting`; a tunnel was
+         *     assigned to the supervisor, changed, or taken away from it (`tunnel_changed`). Changes
+         *     the supervisor made itself through `/me/fleet` are not reported back. The first
+         *     check-in reports no events.
          *
          *     The server holds the cursor (`agents.fleet_cursor`): it and the snapshot the next events
          *     are computed from are written in the same transaction, after the response is built, so
@@ -588,6 +591,33 @@ export interface paths {
          *     Publishes `agent.updated`. Its folder is the supervisor's to keep or delete.
          */
         post: operations["archiveMyFleetWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/tunnels/{tunnelId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tunnelId: components["parameters"]["TunnelId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A tunnel's secret config (supervisors only)
+         * @description The config of a tunnel assigned to the calling supervisor (`Fleet.tunnels`), with its
+         *     secrets: what `./centrum vpn up` writes into `vpn/` (mode 600) to connect this machine.
+         *     Any other tunnel, of another supervisor or of the server, or of an archived competition,
+         *     answers `404`. `409 conflict` when the stored config can't be decrypted
+         *     (`CENTRUM_SECRET_KEY` changed): an admin enters it again. Keep the response secret like
+         *     the token.
+         */
+        get: operations["getMyFleetTunnel"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -799,6 +829,8 @@ export interface paths {
          *     responses). The provider must resolve to a public address unless
          *     `CENTRUM_PROVIDER_ALLOW_PRIVATE` or `CENTRUM_PROVIDER_ALLOWED_NETWORKS` allows it. Any
          *     member may create a competition with an integration, since it brings its own credentials.
+         *     `tunnel` adds a server tunnel (`for_server`): the server connects through it, the
+         *     verification included, so a CTFd reachable only through a VPN can be imported.
          *     After creation an `initial` sync runs in the background; the response reflects
          *     `last_sync_status: running`.
          *     For `provider_kind: manual`, `integration` must be omitted and sync fields are ignored.
@@ -861,6 +893,107 @@ export interface paths {
          *     members: they cannot change where credentials are sent.
          */
         put: operations["updateCompetitionIntegration"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/competitions/{competitionId}/tunnels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competitionId: components["parameters"]["CompetitionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Tunnels of a competition
+         * @description Not paginated, by name. Each tunnel's name, kind, the non-secret facts of its config
+         *     (`summary`), its notes, who uses it (the server or a supervisor) and, for the server's,
+         *     `server_state`. Configs are never returned here (`getTunnelConfig`).
+         */
+        get: operations["listCompetitionTunnels"];
+        put?: never;
+        /**
+         * Add a tunnel (VPN, SSH or proxy)
+         * @description Requires the `admin` or `owner` role, as `updateCompetitionIntegration`: a tunnel decides
+         *     where the server's or a machine's traffic goes. The config is checked per kind (`422
+         *     validation`), encrypted at rest and never returned in lists. One config works in one
+         *     place at a time, so a tunnel has at most one user: the server (`for_server`) or one
+         *     supervisor (`supervisor_id`, an active supervisor of the team); both is `422`. A
+         *     competition has at most one server tunnel, and a supervisor at most one tunnel per
+         *     competition (`409 conflict`).
+         *
+         *     A server tunnel is verified before it is stored: the server connects through it and
+         *     fetches the competition from the integration (`422 provider-error` with the reason, such
+         *     as `tunnel: handshake did not complete`), also when an `.ovpn` needs what the server's
+         *     OpenVPN client doesn't support. Manual competitions take no server tunnel (`422
+         *     validation`).
+         *
+         *     An `ssh` tunnel without `host_key`: the server connects to the host once, without
+         *     logging in, and pins the key it shows (`summary.host_key_fingerprint`).
+         */
+        post: operations["createCompetitionTunnel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tunnels/{tunnelId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tunnelId: components["parameters"]["TunnelId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a tunnel
+         * @description Requires the `admin` or `owner` role. The server closes its connection through it; its
+         *     supervisor takes it down after its next check-in (`tunnel_changed`).
+         */
+        delete: operations["deleteTunnel"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a tunnel
+         * @description Requires the `admin` or `owner` role. Omitted fields keep their values; each field of
+         *     `config` omitted keeps its stored value and `null` clears it. The kind never changes. The
+         *     rules of `createCompetitionTunnel` apply. A change to a tunnel the server uses closes the
+         *     server's connection through it first, so one config never runs twice; when the tunnel
+         *     stays the server's and its config or user changed, it is verified again (`422
+         *     provider-error`, and nothing changes). A supervisor learns of a change to its tunnels at
+         *     its next check-in (`tunnel_changed`).
+         */
+        patch: operations["updateTunnel"];
+        trace?: never;
+    };
+    "/tunnels/{tunnelId}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tunnelId: components["parameters"]["TunnelId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Download a tunnel's config
+         * @description Requires the `admin` or `owner` role. The stored config with its secrets, to connect a
+         *     machine by hand: the `.conf` or `.ovpn` in `conf`, and the other fields of the kind.
+         *     Sent with `Cache-Control: no-store`. `409 conflict` when the stored config can't be
+         *     decrypted (`CENTRUM_SECRET_KEY` changed): enter it again with `updateTunnel`.
+         */
+        get: operations["getTunnelConfig"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1980,6 +2113,14 @@ export interface components {
          */
         IntegrationAuthMode: "none" | "token" | "session" | "password";
         /**
+         * @description How a tunnel reaches the competition's network. `wireguard`: a wg-quick `.conf`.
+         *     `openvpn`: an `.ovpn` with its certificates and keys inline, plus an optional username
+         *     and password. `ssh`: an SSH jump host. `socks5` and `http`: a proxy (`http` takes
+         *     `http://` or `https://`, through `CONNECT`).
+         * @enum {string}
+         */
+        TunnelKind: "wireguard" | "openvpn" | "ssh" | "socks5" | "http";
+        /**
          * @description Internal solve status (Centrum-owned). Progress is not a status: see `ProgressState`.
          *     Only local challenges (`is_local`) can be changed by hand; imported challenges are solved
          *     through synchronisation (`official_status`).
@@ -2388,6 +2529,155 @@ export interface components {
             credentials?: components["schemas"]["IntegrationCredentialsInput"] | null;
             settings?: components["schemas"]["IntegrationSettings"];
         };
+        /**
+         * @description The non-secret facts of a tunnel's config, read from it when it is saved. Arrays are empty
+         *     and the rest `null` when the kind has no such fact.
+         */
+        TunnelSummary: {
+            /**
+             * @description Where the tunnel connects: WireGuard's first peer's `Endpoint`, OpenVPN's first
+             *     `remote`, the SSH host or the proxy, as `host:port`.
+             * @example vpn.example.org:51820
+             */
+            endpoint: string;
+            /** @description The SSH, proxy or OpenVPN user name. */
+            username: string | null;
+            /**
+             * @description The tunnel's own addresses (WireGuard's `Address`).
+             * @example [
+             *       "10.13.13.2/32"
+             *     ]
+             */
+            addresses: string[];
+            /**
+             * @description The networks reached through the tunnel: WireGuard's `AllowedIPs`, or the `route`
+             *     directives of an `.ovpn` (its server may push more). Empty for SSH and proxies, which
+             *     carry everything.
+             * @example [
+             *       "10.10.0.0/16"
+             *     ]
+             */
+            routes: string[];
+            /** @description The tunnel's DNS servers (WireGuard's `DNS`, an `.ovpn`'s `dhcp-option DNS`). */
+            dns: string[];
+            /**
+             * @description The pinned SSH host key's SHA-256 fingerprint.
+             * @example SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8
+             */
+            host_key_fingerprint: string | null;
+            /** @description Directives of an `.ovpn` that Centrum ignores (harmless ones it doesn't use). */
+            ignored: string[];
+        };
+        /**
+         * @description The server's own connection through its tunnel, kept in memory: `idle` until the server
+         *     needs it (after a restart, until the next synchronisation), `connecting`, `up`, or
+         *     `failed` with the reason in `error`.
+         */
+        TunnelServerState: {
+            /** @enum {string} */
+            state: "idle" | "connecting" | "up" | "failed";
+            /** @example tunnel: handshake did not complete */
+            error: string | null;
+            /**
+             * Format: date-time
+             * @description When the state began (`null` for `idle` after a restart).
+             */
+            since: string | null;
+        };
+        /**
+         * @description A VPN, SSH jump host or proxy that reaches a competition's network. One config works in
+         *     one place at a time, so it has at most one user: the server, which connects through it
+         *     to reach the CTFd, or one supervisor, which connects it on its machine for its workers.
+         */
+        Tunnel: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            competition_id: string;
+            name: string;
+            kind: components["schemas"]["TunnelKind"];
+            summary: components["schemas"]["TunnelSummary"];
+            /** @description Free text for people and supervisors. */
+            notes: string;
+            /** @description The Centrum server connects through it to reach the CTFd. */
+            for_server: boolean;
+            /** @description The supervisor that connects it on its machine; `null` for none. */
+            supervisor: components["schemas"]["AgentRef"] | null;
+            /** @description The server's connection through it; `null` unless `for_server`. */
+            server_state: components["schemas"]["TunnelServerState"] | null;
+            created_by: components["schemas"]["UserRef"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TunnelList: {
+            items: components["schemas"]["Tunnel"][];
+            next_cursor: string | null;
+        };
+        /**
+         * @description Write-only. Each kind takes its own fields; a field of another kind is `422`.
+         *     `wireguard`: `conf`, the wg-quick `.conf` (`PreUp`, `PostUp`, `PreDown` and `PostDown`
+         *     are refused, since wg-quick runs them as root; every peer needs an `Endpoint`).
+         *     `openvpn`: `conf`, the `.ovpn` with `<ca>`, `<cert>`, `<key>`, `<tls-auth>` and
+         *     `<tls-crypt>` inline (file references, `plugin`, `fragment`, `dev tap` and
+         *     `compress lz4` are refused), and `username` and `password` when it has
+         *     `auth-user-pass`. `ssh`: `url` (`ssh://user@host:port`), `private_key` (OpenSSH or PEM,
+         *     unencrypted) or `password`, and `host_key` (an `authorized_keys` or `known_hosts` line;
+         *     omitted, the server reads and pins it). `socks5`: `url`
+         *     (`socks5://[user:password@]host:port`). `http`: `url`
+         *     (`http(s)://[user:password@]host:port`).
+         *     On update, a field omitted keeps its stored value and `null` clears it.
+         */
+        TunnelConfigInput: {
+            conf?: string | null;
+            username?: string | null;
+            password?: string | null;
+            url?: string | null;
+            private_key?: string | null;
+            host_key?: string | null;
+        };
+        /** @description A stored tunnel config with its secrets. Fields the kind doesn't use are `null`. */
+        TunnelConfig: {
+            /** @description The wg-quick `.conf` or the `.ovpn`. */
+            conf: string | null;
+            username: string | null;
+            password: string | null;
+            url: string | null;
+            private_key: string | null;
+            host_key: string | null;
+        };
+        CreateTunnelRequest: {
+            name: string;
+            kind: components["schemas"]["TunnelKind"];
+            config: components["schemas"]["TunnelConfigInput"];
+            notes?: string;
+            /** @default false */
+            for_server: boolean;
+            /**
+             * Format: uuid
+             * @description An active supervisor of the team; not with `for_server`.
+             */
+            supervisor_id?: string | null;
+        };
+        UpdateTunnelRequest: {
+            name?: string;
+            config?: components["schemas"]["TunnelConfigInput"];
+            notes?: string;
+            for_server?: boolean;
+            /**
+             * Format: uuid
+             * @description `null` takes the tunnel away from its supervisor.
+             */
+            supervisor_id?: string | null;
+        };
+        /** @description A server tunnel (`for_server`) created with its competition. */
+        ServerTunnelInput: {
+            name: string;
+            kind: components["schemas"]["TunnelKind"];
+            config: components["schemas"]["TunnelConfigInput"];
+            notes?: string;
+        };
         CreateCompetitionRequest: {
             /**
              * Format: uuid
@@ -2406,6 +2696,7 @@ export interface components {
             /** @description Defaults to `CENTRUM_SYNC_INTERVAL` (60). */
             sync_interval_seconds?: number;
             integration?: components["schemas"]["IntegrationInput"];
+            tunnel?: components["schemas"]["ServerTunnelInput"];
         };
         UpdateCompetitionRequest: {
             name?: string;
@@ -3193,6 +3484,12 @@ export interface components {
             tags: string[];
             description: string;
             connection_info: string;
+            /**
+             * @description The competition has tunnels: its hosts are behind a VPN or tunnel that the agent's
+             *     owner or supervisor connects. An agent that can't reach them says so in its status
+             *     instead of concluding the service is down.
+             */
+            behind_tunnel: boolean;
             files: components["schemas"]["MyFile"][];
             /** @description Current participants. */
             participants: components["schemas"]["MyParticipant"][];
@@ -3870,6 +4167,29 @@ export interface components {
             windows: components["schemas"]["FleetWindow"][];
             /** @description Active workers by challenge (as `windows`), then in creation order; unassigned ones last. */
             workers: components["schemas"]["FleetWorker"][];
+            /**
+             * @description The tunnels assigned to this supervisor, by competition, then name; an archived
+             *     competition's are left out.
+             */
+            tunnels: components["schemas"]["FleetTunnel"][];
+        };
+        /** @description A tunnel the supervisor connects on its machine (no secrets; see `getMyFleetTunnel`). */
+        FleetTunnel: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            kind: components["schemas"]["TunnelKind"];
+            /** Format: uuid */
+            competition_id: string;
+            competition_name: string;
+            summary: components["schemas"]["TunnelSummary"];
+            notes: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A tunnel assigned to the supervisor, with its secret config. */
+        FleetTunnelConfig: components["schemas"]["FleetTunnel"] & {
+            config: components["schemas"]["TunnelConfig"];
         };
         FleetEvent: {
             /**
@@ -3877,13 +4197,14 @@ export interface components {
              *     `worker_renamed`: a person changed the fleet (not through `/me/fleet`). `solved`: a
              *     challenge with workers was solved. `stale`: a worker stopped making requests;
              *     `recovered`: it is active again; `never_seen`: no request 5 minutes after its
-             *     supervisor reported it `starting`.
+             *     supervisor reported it `starting`. `tunnel_changed`: a person assigned a tunnel to the
+             *     supervisor, changed one, or took one away (run `./centrum vpn up` again).
              * @enum {string}
              */
-            type: "worker_added" | "worker_moved" | "worker_unassigned" | "worker_archived" | "worker_renamed" | "solved" | "stale" | "recovered" | "never_seen";
+            type: "worker_added" | "worker_moved" | "worker_unassigned" | "worker_archived" | "worker_renamed" | "solved" | "stale" | "recovered" | "never_seen" | "tunnel_changed";
             /** @description A complete sentence for the supervisor. */
             message: string;
-            /** @description The worker (`null` for `solved`). */
+            /** @description The worker (`null` for `solved` and `tunnel_changed`). */
             worker: components["schemas"]["FleetWorkerRef"] | null;
             /**
              * Format: uuid
@@ -4300,6 +4621,7 @@ export interface components {
         AttachmentId: string;
         PromptId: string;
         FlagId: string;
+        TunnelId: string;
         /** @description Optional; defaults to the caller's workspace (an agent's own team). Kept for compatibility. */
         TeamIdQuery: string;
         /** @description Opaque cursor from a previous page's `next_cursor`. */
@@ -5214,6 +5536,32 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getMyFleetTunnel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tunnelId: components["parameters"]["TunnelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tunnel and its config. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetTunnelConfig"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     getCentrumCli: {
         parameters: {
             query?: never;
@@ -5667,6 +6015,144 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationFailed"];
+        };
+    };
+    listCompetitionTunnels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competitionId: components["parameters"]["CompetitionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tunnels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createCompetitionTunnel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competitionId: components["parameters"]["CompetitionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTunnelRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tunnel"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    deleteTunnel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tunnelId: components["parameters"]["TunnelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateTunnel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tunnelId: components["parameters"]["TunnelId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTunnelRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tunnel"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    getTunnelConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tunnelId: components["parameters"]["TunnelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The config. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelConfig"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getCompetitionSync: {

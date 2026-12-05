@@ -297,6 +297,22 @@ type TeamMember struct {
 	UpdatedAt time.Time
 }
 
+type Tunnel struct {
+	ID              uuid.UUID
+	TeamID          uuid.UUID
+	CompetitionID   uuid.UUID
+	Name            string
+	Kind            string
+	EncryptedConfig []byte
+	Summary         json.RawMessage
+	Notes           string
+	ForServer       bool
+	SupervisorID    *uuid.UUID
+	CreatedByUserID *uuid.UUID
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
 type User struct {
 	ID           uuid.UUID
 	Email        string

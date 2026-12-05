@@ -123,6 +123,10 @@ description = "Run the Go tests (database tests create throwaway databases on th
 dir = "{{config_root}}/backend"
 run = 'CENTRUM_TEST_DATABASE_URL="$TEST_DATABASE_URL" go test ./...'
 
+[tasks."test:openvpn"]
+description = "Test the userspace OpenVPN client against real OpenVPN servers in Docker (about 4 minutes)"
+run = "scripts/openvpn-interop/run.sh"
+
 # ---------------------------------------------------------------------------
 # Git hooks
 # ---------------------------------------------------------------------------

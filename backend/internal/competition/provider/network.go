@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -110,13 +111,23 @@ func (n Network) Control(_, address string, _ syscall.RawConn) error {
 	return n.Check(ap.Addr())
 }
 
-// Transport returns an HTTP transport whose every connection is checked by n.
-// Outbound proxies from the environment (HTTPS_PROXY) are not used: through a
-// proxy the check would only see the proxy's address.
-func (n Network) Transport(verifyTLS bool, responseHeaderTimeout time.Duration) *http.Transport {
+// Dialer is a direct dialer whose every connection is checked by n.
+func (n Network) Dialer() *net.Dialer {
+	return &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: n.Control}
+}
+
+// Transport returns an HTTP transport whose every connection is checked by n,
+// or opened by dial when it is set (a tunnel, which checks what it dials
+// outside itself). Outbound proxies from the environment (HTTPS_PROXY) are
+// not used: through a proxy the check would only see the proxy's address.
+func (n Network) Transport(verifyTLS bool, responseHeaderTimeout time.Duration,
+	dial func(ctx context.Context, network, address string) (net.Conn, error)) *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
-	t.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: n.Control}).DialContext
+	t.DialContext = n.Dialer().DialContext
+	if dial != nil {
+		t.DialContext = dial
+	}
 	t.ResponseHeaderTimeout = responseHeaderTimeout
 	t.MaxIdleConnsPerHost = 8
 	if !verifyTLS {

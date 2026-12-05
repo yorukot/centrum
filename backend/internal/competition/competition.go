@@ -181,15 +181,21 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 			res = integration.Validate(&v, "integration.", *req.Integration, nil)
 		}
 	}
+	var serverTunnel *integration.TunnelInput
+	if req.Tunnel != nil {
+		ti := integration.ValidateServerTunnel(&v, *req.Tunnel, req.ProviderKind)
+		serverTunnel = &ti
+	}
 	if v.Failed(w, r) {
 		return
 	}
 	ctx := r.Context()
 	providerKind := req.ProviderKind
-	// Provider-backed: verify reachability and credentials before creating anything.
+	// Provider-backed: verify reachability and credentials before creating
+	// anything, through the server tunnel when there is one.
 	var verified *provider.CompetitionInfo
 	if providerKind != domain.ProviderManual {
-		info, err := integration.Verify(ctx, h.d, providerKind, integration.ProviderConfig(res))
+		info, err := h.verify(ctx, providerKind, integration.ProviderConfig(res), serverTunnel)
 		if err != nil {
 			httpapi.WriteError(w, r, http.StatusUnprocessableEntity, httpapi.ProblemProviderError, integration.ProblemDetail(err))
 			return
@@ -232,6 +238,18 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		}); err != nil {
 			return err
 		}
+		if serverTunnel != nil {
+			tunnelID, err := uuid.NewV7()
+			if err != nil {
+				return err
+			}
+			if err := integration.InsertTunnel(ctx, h.d, q, integration.NewTunnel{
+				ID: tunnelID, TeamID: req.TeamID, CompetitionID: id, Input: *serverTunnel,
+				ForServer: true, CreatedBy: &p.UserID,
+			}); err != nil {
+				return err
+			}
+		}
 		return integration.StoreProviderInfo(ctx, q, id, *verified)
 	})
 	if err != nil {
@@ -246,6 +264,18 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.writeCompetition(w, r, http.StatusCreated, id)
+}
+
+// verify checks a new competition's integration, through its server tunnel
+// t when there is one (opened for the check, then closed).
+func (h *handler) verify(ctx context.Context, kind domain.ProviderKind, cfg provider.Config, t *integration.TunnelInput) (provider.CompetitionInfo, error) {
+	if t == nil {
+		return integration.Verify(ctx, h.d, kind, cfg)
+	}
+	if err := t.PinHostKey(ctx, h.d); err != nil {
+		return provider.CompetitionInfo{}, err
+	}
+	return integration.VerifyVia(ctx, h.d, kind, cfg, t.Kind, t.Config)
 }
 
 func (h *handler) update(w http.ResponseWriter, r *http.Request) {
@@ -346,6 +376,9 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		httpapi.Internal(w, r, err)
 		return
 	}
+	if req.Archived != nil && *req.Archived {
+		integration.Forget(comp.ID) // closes the server tunnel
+	}
 	h.writeCompetition(w, r, http.StatusOK, comp.ID)
 }
 
@@ -381,5 +414,6 @@ func (h *handler) archive(w http.ResponseWriter, r *http.Request) {
 		httpapi.Internal(w, r, err)
 		return
 	}
+	integration.Forget(comp.ID) // closes the server tunnel
 	httpapi.NoContent(w)
 }

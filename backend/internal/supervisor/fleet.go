@@ -15,6 +15,7 @@ import (
 	"github.com/yorukot/centrum/backend/internal/db"
 	"github.com/yorukot/centrum/backend/internal/domain"
 	"github.com/yorukot/centrum/backend/internal/store"
+	"github.com/yorukot/centrum/backend/internal/tunnel"
 )
 
 // ErrNotFound: no such worker of the supervisor (404).
@@ -96,10 +97,18 @@ func Snapshot(ctx context.Context, d *app.Deps, q *store.Queries, sup store.Agen
 	if err != nil {
 		return api.Fleet{}, err
 	}
+	tunnels, err := q.TunnelListForSupervisor(ctx, sup.ID)
+	if err != nil {
+		return api.Fleet{}, err
+	}
 	now := d.Now()
 	f := api.Fleet{
 		Supervisor: sup.Name, MaxWorkersPerWindow: domain.PanesPerWindow,
 		Windows: []api.FleetWindow{}, Workers: make([]api.FleetWorker, 0, len(rows)),
+		Tunnels: make([]api.FleetTunnel, len(tunnels)),
+	}
+	for i, t := range tunnels {
+		f.Tunnels[i] = TunnelOf(t.Tunnel, t.CompetitionName)
 	}
 	for _, row := range rows {
 		w := workerOf(d, row, windows, now)
@@ -114,6 +123,14 @@ func Snapshot(ctx context.Context, d *app.Deps, q *store.Queries, sup store.Agen
 		f.Windows = append(f.Windows, api.FleetWindow{Window: *w.Window, Challenge: *w.Challenge, WorkerCount: 1})
 	}
 	return f, nil
+}
+
+// TunnelOf is a tunnel assigned to the supervisor, without its config.
+func TunnelOf(t store.Tunnel, competitionName string) api.FleetTunnel {
+	return api.FleetTunnel{
+		ID: t.ID, Name: t.Name, Kind: domain.TunnelKind(t.Kind), CompetitionID: t.CompetitionID,
+		CompetitionName: competitionName, Summary: tunnel.ParseSummary(t.Summary), Notes: t.Notes, UpdatedAt: t.UpdatedAt,
+	}
 }
 
 // Worker is one worker of the supervisor (archived ones too).

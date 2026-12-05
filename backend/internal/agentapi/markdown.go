@@ -377,9 +377,16 @@ func RenderChallenge(c api.MyChallenge, now time.Time) string {
 	} else {
 		m.quote(c.Description)
 	}
-	if strings.TrimSpace(c.ConnectionInfo) != "" {
+	hasInfo := strings.TrimSpace(c.ConnectionInfo) != ""
+	if hasInfo || c.BehindTunnel {
 		m.section("Connection")
+	}
+	if hasInfo {
 		m.fenced(c.ConnectionInfo)
+	}
+	if c.BehindTunnel {
+		m.line("The competition's hosts are behind a VPN or tunnel, which your user or supervisor connects on this " +
+			"machine. If you can't reach them, say so in your status instead of concluding the service is down.")
 	}
 	m.section(fmt.Sprintf("Files (%d)", len(c.Files)))
 	for _, f := range c.Files {

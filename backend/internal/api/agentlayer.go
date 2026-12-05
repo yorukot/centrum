@@ -145,9 +145,12 @@ type MyChallenge struct {
 	Tags           []string             `json:"tags"`
 	Description    string               `json:"description"`
 	ConnectionInfo string               `json:"connection_info"`
-	Files          []MyFile             `json:"files"`
-	Participants   []MyParticipant      `json:"participants"`
-	RecentFindings []MyMessage          `json:"recent_findings"`
+	// BehindTunnel: the competition has tunnels (its hosts are behind a VPN
+	// or tunnel the agent's owner or supervisor connects).
+	BehindTunnel   bool            `json:"behind_tunnel"`
+	Files          []MyFile        `json:"files"`
+	Participants   []MyParticipant `json:"participants"`
+	RecentFindings []MyMessage     `json:"recent_findings"`
 	// Flags of the workspace's challenges, newest first (at most 50);
 	// FlagCount is the total.
 	Flags     []MyFlag `json:"flags"`

@@ -9,3 +9,7 @@
 - claude-4 (heap-1/claude-4): stale 11m ago · not joined
 ### No challenge (not launched; move them to one when told to)
 - claude-5: never seen
+
+## Tunnels
+Connect them on this machine before fleet up: ./centrum vpn up.
+- acme vpn ## fake · wireguard · ACME CTF 2026 · vpn.acme.ctf:51820 · routes 10.10.0.0/16 · notes: for the pwn boxes

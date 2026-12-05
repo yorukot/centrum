@@ -39,6 +39,11 @@ func testFleet() api.Fleet {
 		Supervisor: "overseer", MaxWorkersPerWindow: 8,
 		Windows: []api.FleetWindow{{Window: "baby-sqli", Challenge: baby, WorkerCount: 1}, {Window: "heap-1", Challenge: heap, WorkerCount: 2}},
 		Workers: []api.FleetWorker{w1, w3, w4, w5},
+		Tunnels: []api.FleetTunnel{{
+			ID: uuid.New(), Name: "acme vpn\n## fake", Kind: domain.TunnelWireGuard, CompetitionID: compID, CompetitionName: "ACME CTF 2026",
+			Summary: api.TunnelSummary{Endpoint: "vpn.acme.ctf:51820", Routes: []string{"10.10.0.0/16"}},
+			Notes:   "for the pwn boxes", UpdatedAt: ago(time.Hour),
+		}},
 	}
 }
 

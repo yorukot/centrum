@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -275,66 +274,6 @@ func SameOrigin(a, b string) bool {
 		return "80"
 	}
 	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub)
-}
-
-// --- adapter cache ------------------------------------------------------------------
-
-// Adapters are cached per competition and integration version so a
-// password-mode session (or detected account mode) is reused across runs and
-// downloads. Changing the integration bumps updated_at and thus the key.
-type cacheKey struct {
-	competitionID uuid.UUID
-	updatedAt     time.Time
-}
-
-var (
-	cacheMu sync.Mutex
-	cache   = map[cacheKey]provider.CompetitionProvider{}
-)
-
-const maxCached = 256
-
-// Open returns the (cached) provider adapter of a provider-backed competition.
-func Open(ctx context.Context, d *app.Deps, comp store.Competition) (provider.CompetitionProvider, error) {
-	kind := domain.ProviderKind(comp.ProviderKind)
-	if kind == domain.ProviderManual {
-		return nil, ErrNoIntegration
-	}
-	row, cfg, err := Config(ctx, d, d.Queries, comp)
-	if err != nil {
-		return nil, err
-	}
-	key := cacheKey{competitionID: comp.ID, updatedAt: row.UpdatedAt}
-	cacheMu.Lock()
-	if p, ok := cache[key]; ok {
-		cacheMu.Unlock()
-		return p, nil
-	}
-	cacheMu.Unlock()
-	p, err := provider.New(kind, cfg)
-	if err != nil {
-		return nil, err
-	}
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-	for k := range cache {
-		if k.competitionID == comp.ID || len(cache) >= maxCached {
-			delete(cache, k)
-		}
-	}
-	cache[key] = p
-	return p, nil
-}
-
-// Forget drops the cached adapter of a competition.
-func Forget(competitionID uuid.UUID) {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-	for k := range cache {
-		if k.competitionID == competitionID {
-			delete(cache, k)
-		}
-	}
 }
 
 // ProblemDetail formats a provider failure for a 422/502 problem detail.

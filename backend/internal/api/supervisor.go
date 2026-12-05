@@ -154,6 +154,7 @@ type Fleet struct {
 	MaxWorkersPerWindow int           `json:"max_workers_per_window"`
 	Windows             []FleetWindow `json:"windows"`
 	Workers             []FleetWorker `json:"workers"`
+	Tunnels             []FleetTunnel `json:"tunnels"`
 }
 
 // FleetWorkerRef names a worker in a fleet event.
@@ -173,6 +174,7 @@ const (
 	FleetStale            = "stale"
 	FleetRecovered        = "recovered"
 	FleetNeverSeen        = "never_seen"
+	FleetTunnelChanged    = "tunnel_changed"
 )
 
 // FleetEvent is a fleet change reported at a supervisor's check-in.

@@ -107,12 +107,32 @@ func (m *mdWriter) fleetWorkers(f api.Fleet) {
 	}
 }
 
+// fleetTunnels writes "## Tunnels" when the supervisor has any.
+func (m *mdWriter) fleetTunnels(f api.Fleet) {
+	if len(f.Tunnels) == 0 {
+		return
+	}
+	m.section("Tunnels")
+	m.line("Connect them on this machine before fleet up: ./centrum vpn up.")
+	for _, t := range f.Tunnels {
+		s := "- " + name(t.Name) + " · " + string(t.Kind) + " · " + name(t.CompetitionName) + " · " + name(t.Summary.Endpoint)
+		if len(t.Summary.Routes) > 0 {
+			s += " · routes " + names(t.Summary.Routes)
+		}
+		if t.Notes != "" {
+			s += " · notes: " + field(t.Notes, maxText)
+		}
+		m.line(s)
+	}
+}
+
 // RenderFleet renders GET /me/fleet.
 func RenderFleet(f api.Fleet, now time.Time) string {
 	m := &mdWriter{now: now, me: f.Supervisor}
 	m.line("# Fleet: ", name(f.Supervisor))
 	m.line(fleetSummary(f), fmt.Sprintf(" · at most %d panes per tmux window", f.MaxWorkersPerWindow))
 	m.fleetWorkers(f)
+	m.fleetTunnels(f)
 	return m.String()
 }
 
@@ -142,6 +162,7 @@ func RenderFleetCheckin(c api.MyFleetCheckin, now time.Time) string {
 		}
 	}
 	m.fleetWorkers(c.Fleet)
+	m.fleetTunnels(c.Fleet)
 	return m.String()
 }
 

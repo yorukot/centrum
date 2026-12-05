@@ -54,6 +54,10 @@ func (h *handler) challenge(w http.ResponseWriter, r *http.Request) {
 		Description: c.Description, ConnectionInfo: c.ConnectionInfo, LatestSeq: c.MessageSeq,
 		Participants: []api.MyParticipant{},
 	}
+	if out.BehindTunnel, err = q.TunnelExists(ctx, scope.Competition.ID); err != nil {
+		httpapi.Internal(w, r, err)
+		return
+	}
 	if out.Files, err = workspaceFiles(ctx, q, scope.WorkspaceID(), me); err != nil {
 		httpapi.Internal(w, r, err)
 		return

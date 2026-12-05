@@ -9,7 +9,8 @@
 # newer: they write each worker's folder under this script's folder and run
 # the workers in tmux panes tagged with the worker's ID
 # (docs/src/content/docs/agents/supervisor.md). CENTRUM_TMUX_SOCKET selects
-# a tmux socket (tmux -L), for tests.
+# a tmux socket (tmux -L), for tests. The `vpn` commands connect the
+# supervisor's tunnels on this machine.
 #
 # Credentials: CENTRUM_URL and CENTRUM_TOKEN from the environment, otherwise
 # the first centrum.env found in this script's directory, the current
@@ -83,11 +84,17 @@ folder, name or ID):
   fleet move NAME CHALLENGE [--run CMD]
                          Move a worker and relaunch it in its new folder.
   fleet archive NAME     Archive a worker and close its pane.
+  vpn [status]           Your tunnels (VPN, SSH, proxy) and whether each is up.
+  vpn up [NAME]          Connect your tunnels on this machine (wg-quick and
+                         openvpn through sudo -n); take down the ones no
+                         longer yours. Run it before fleet up.
+  vpn down [NAME]        Take your tunnels down.
 
 Environment: CENTRUM_URL, CENTRUM_TOKEN (or a centrum.env file); CENTRUM_MAX_TRIES;
 CENTRUM_TMUX_SOCKET.
-Exit status: 0 ok, 1 request failed, 2 usage error, 3 token rejected (stop and
-tell your user), 4 no assignment (ask your user to assign you a challenge).
+Exit status: 0 ok, 1 request failed, 2 usage error, 3 token rejected or sudo
+needs a password (stop and tell your user), 4 no assignment (ask your user to
+assign you a challenge).
 EOF
 }
 
@@ -590,13 +597,13 @@ launch() {
 	wid="$(window_of "$win")"
 	if [[ -z "$wid" ]]; then
 		[[ -n "$SESSION" ]] || session_target
-		pane="$(tm new-window -d -a -t "$SESSION:{end}" -n "$(window_name "$win")" -c "$HERE/$dir" "${PANE_ENV[@]}" -P -F '#{pane_id}' "$run" \; \
+		pane="$(tm new-window -d -a -t "$SESSION:{end}" -n "$(window_name "$win")" -c "$HERE/$dir" "${PENV[@]}" -P -F '#{pane_id}' "$run" \; \
 			set-option -w -t "$SESSION:{end}" remain-on-exit on \; \
 			set-option -w -t "$SESSION:{end}" @centrum_fleet "$(fleet_id)" \; \
 			set-option -w -t "$SESSION:{end}" @centrum_window "$win")"
 	else
 		tm select-layout -t "$wid" tiled >/dev/null 2>&1 || true
-		pane="$(tm split-window -d -t "$wid" -c "$HERE/$dir" "${PANE_ENV[@]}" -P -F '#{pane_id}' "$run")" || return 1
+		pane="$(tm split-window -d -t "$wid" -c "$HERE/$dir" "${PENV[@]}" -P -F '#{pane_id}' "$run")" || return 1
 		tm select-layout -t "$wid" tiled >/dev/null 2>&1 || true
 	fi
 	[[ -n "$pane" ]] || return 1
@@ -619,12 +626,15 @@ close() {
 
 # start <id> <name> <dir> <window> <run>: launches the worker in its window:
 # respawns its dead or live pane in place when it is in the right window,
-# else closes it and opens a new one. Then reports health `starting`.
+# else closes it and opens a new one. Then reports health `starting`. The
+# pane's environment comes from the snapshot in $TMP/fleet.json (pane_env),
+# which must show the worker's current challenge.
 start() {
 	local id="$1" name="$2" dir="$3" win="$4" run="$5" pane
+	pane_env "$id"
 	pane="$(pane_field "$id" 2)"
 	if [[ -n "$pane" && "$(pane_field "$id" 6)" == "$win" ]]; then
-		tm respawn-pane -k -t "$pane" -c "$HERE/$dir" "${PANE_ENV[@]}" "$run" || return 1
+		tm respawn-pane -k -t "$pane" -c "$HERE/$dir" "${PENV[@]}" "$run" || return 1
 		tm set-option -p -t "$pane" @centrum_run "$run"
 	else
 		[[ -z "$pane" ]] || close "$pane"
@@ -913,6 +923,7 @@ fleet_add() {
 		printf 'Launch them with: %s fleet up --run CMD %s\n' "$PROG" "$(jq -r '[.items[].name] | join(" ")' "$TMP/added.json")"
 		return
 	fi
+	snapshot
 	panes
 	while IFS="$TAB" read -r id name; do
 		dir="$(write_files "$id")" || {
@@ -947,6 +958,7 @@ fleet_move() {
 		return
 	fi
 	[[ "$dir" != - ]] || return 0
+	snapshot # the worker's new challenge, for its pane's environment
 	dir="$(write_files "$W_ID")" || exit $?
 	start "$W_ID" "$W_NAME" "$dir" "${dir%%/*}" "$run" || exit 1
 	attach_hint
@@ -960,6 +972,324 @@ fleet_archive() {
 	if [[ -n "$W_PANE" ]]; then close "$W_PANE"; fi
 	printf 'archived %s\n' "$W_NAME"
 	[[ "$W_DIR" == - ]] || printf 'Its folder %s stays.\n' "$W_DIR"
+}
+
+# --- vpn (supervisors) -------------------------------------------------------
+#
+# The tunnels assigned to this supervisor (Fleet.tunnels) connect this
+# machine to a competition's network, for the workers it runs
+# (docs/src/content/docs/agents/helper.md, "Tunnels"). vpn up fetches each
+# config (GET /me/fleet/tunnels/{id}) into vpn/ (the folder mode 700, every
+# file 600) and connects it:
+#
+#   wireguard  sudo -n wg-quick up vpn/<n>.conf (the server refuses hooks)
+#   openvpn    sudo -n openvpn --config vpn/<n>.ovpn --script-security 1
+#              --daemon, credentials in vpn/<n>.auth (--script-security 1
+#              after --config keeps the config's scripts from running)
+#   ssh        ssh -f -N -D 127.0.0.1:<port>: a local SOCKS proxy
+#   socks5, http: nothing to connect
+#
+# The proxy kinds (ssh, socks5, http) carry no packets: fleet up gives the
+# panes of a competition's workers the proxy variables instead (pane_env).
+# <n> is ctm and the last 12 hex digits of the tunnel's ID, also the
+# interface's name (15 characters at most). vpn/<n>.meta (id TAB kind TAB
+# updated_at TAB name) remembers what is connected, so vpn up reconnects a
+# changed tunnel and takes down one that is no longer this supervisor's. No
+# secret is ever printed: commands are shown with their file paths only.
+
+VPN="$HERE/vpn"
+
+vpn_name() { printf 'ctm%s' "${1##*-}"; }
+
+# ssh_port <tunnel id>: the local SOCKS port of an ssh tunnel, 41000-41999.
+ssh_port() {
+	local id="${1//-/}"
+	printf '%s' $((41000 + 16#${id: -4} % 1000))
+}
+
+# root <command...>: runs the command as root, with sudo -n unless this is
+# root already. When sudo would ask for a password, prints the command for
+# your user to run and exits 3.
+root() {
+	if [[ "$(id -u)" == 0 ]]; then
+		"$@"
+		return
+	fi
+	local rc=0
+	sudo -n "$@" 2>"$TMP/sudo" || rc=$?
+	if ((rc != 0)) && grep -q '^sudo:' "$TMP/sudo"; then
+		printf '%s: this needs root, and sudo asks for a password. Ask your user to run:\n  sudo %s\n' \
+			"$PROG" "$(printf '%q ' "$@")" >&2
+		exit 3
+	fi
+	cat "$TMP/sudo" >&2
+	return "$rc"
+}
+
+# secret <file>: writes stdin to file, mode 600; the content never passes
+# through a command line.
+secret() {
+	(
+		umask 077
+		cat >"$1.new"
+	)
+	chmod 600 "$1.new"
+	mv -f -- "$1.new" "$1"
+}
+
+# vpn_is_up <n> <kind>: the local tunnel is connected (socks5 and http: its
+# proxy URL is written).
+vpn_is_up() {
+	local n="$1" pid
+	case "$2" in
+	wireguard) [[ -e "/sys/class/net/$n" || -e "/var/run/wireguard/$n.name" ]] ;;
+	openvpn)
+		pid="$(cat "$VPN/$n.pid" 2>/dev/null || true)"
+		[[ "$pid" =~ ^[0-9]+$ ]] && ps -p "$pid" >/dev/null 2>&1
+		;;
+	ssh) ssh -S "$VPN/$n.sock" -O check centrum >/dev/null 2>&1 ;;
+	*) [[ -s "$VPN/$n.url" ]] ;;
+	esac
+}
+
+# vpn_down_one <n> <kind>: disconnects a local tunnel and deletes its files.
+vpn_down_one() {
+	local n="$1" kind="$2"
+	if vpn_is_up "$n" "$kind"; then
+		case "$kind" in
+		wireguard) root wg-quick down "$VPN/$n.conf" ;;
+		openvpn) root kill "$(cat "$VPN/$n.pid")" ;;
+		ssh) ssh -S "$VPN/$n.sock" -O exit centrum >/dev/null 2>&1 || true ;;
+		esac
+	fi
+	rm -f -- "${VPN:?}/${n:?}".*
+}
+
+# vpn_write <n> <kind>: writes the config in $TMP/body (FleetTunnelConfig)
+# into vpn/.
+vpn_write() {
+	local n="$1" kind="$2" url
+	case "$kind" in
+	wireguard) jq -j .config.conf "$TMP/body" | secret "$VPN/$n.conf" ;;
+	openvpn)
+		jq -j .config.conf "$TMP/body" | secret "$VPN/$n.ovpn"
+		if jq -e '.config.username // empty' "$TMP/body" >/dev/null; then
+			jq -j '.config.username + "\n" + .config.password + "\n"' "$TMP/body" | secret "$VPN/$n.auth"
+		fi
+		;;
+	ssh)
+		if jq -e '.config.private_key // empty' "$TMP/body" >/dev/null; then
+			jq -j '.config.private_key | if endswith("\n") then . else . + "\n" end' "$TMP/body" | secret "$VPN/$n.key"
+		fi
+		if jq -e '.config.password // empty' "$TMP/body" >/dev/null; then
+			jq -j .config.password "$TMP/body" | secret "$VPN/$n.pass"
+			printf '#!/bin/sh\nexec cat %q\n' "$VPN/$n.pass" | secret "$VPN/$n.askpass"
+			chmod 700 "$VPN/$n.askpass"
+		fi
+		# The pinned key under the alias <n> (HostKeyAlias), from an
+		# authorized_keys line or a known_hosts line.
+		jq -r .config.host_key "$TMP/body" | awk -v n="$n" '
+			$1 ~ /^(ssh-|ecdsa-|sk-)/ { print n, $1, $2; exit } { print n, $2, $3; exit }' | secret "$VPN/$n.known_hosts"
+		;;
+	socks5 | http)
+		url="$(jq -r .config.url "$TMP/body")"
+		[[ "$kind" != socks5 ]] || url="socks5h://${url#*://}"
+		printf '%s\n' "$url" | secret "$VPN/$n.url"
+		;;
+	esac
+}
+
+# vpn_connect <n> <kind> <id>: connects the tunnel vpn_write wrote.
+vpn_connect() {
+	local n="$1" kind="$2" url rest user hostport host port args
+	case "$kind" in
+	wireguard) root wg-quick up "$VPN/$n.conf" ;;
+	openvpn)
+		args=(openvpn --config "$VPN/$n.ovpn" --script-security 1 --daemon "centrum-$n"
+			--writepid "$VPN/$n.pid" --log "$VPN/$n.log")
+		[[ ! -e "$VPN/$n.auth" ]] || args+=(--auth-user-pass "$VPN/$n.auth")
+		root "${args[@]}"
+		;;
+	ssh)
+		url="$(jq -r .config.url "$TMP/body")"
+		rest="${url#ssh://}"
+		rest="${rest%/}"
+		user="${rest%%@*}" hostport="${rest#*@}" port=22
+		if [[ "$hostport" == \[* ]]; then
+			host="${hostport%%]*}" host="${host#[}"
+			[[ "$hostport" != *"]:"* ]] || port="${hostport##*]:}"
+		else
+			host="${hostport%%:*}"
+			[[ "$hostport" != *:* ]] || port="${hostport##*:}"
+		fi
+		args=(-f -N -M -S "$VPN/$n.sock" -D "127.0.0.1:$(ssh_port "$3")" -p "$port"
+			-o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3
+			-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$VPN/$n.known_hosts" -o "HostKeyAlias=$n"
+			-o IdentitiesOnly=yes -o NumberOfPasswordPrompts=1)
+		if [[ -e "$VPN/$n.key" ]]; then args+=(-i "$VPN/$n.key"); else args+=(-o IdentityFile=none); fi
+		if [[ -e "$VPN/$n.askpass" ]]; then
+			SSH_ASKPASS="$VPN/$n.askpass" SSH_ASKPASS_REQUIRE=force DISPLAY="${DISPLAY:-centrum}" \
+				ssh "${args[@]}" -l "$user" "$host" </dev/null
+		else
+			ssh "${args[@]}" -o BatchMode=yes -l "$user" "$host" </dev/null
+		fi
+		;;
+	esac
+}
+
+# vpn_tunnels: one line per tunnel of the snapshot:
+# id TAB name TAB kind TAB competition TAB updated_at.
+vpn_tunnels() {
+	jq -r '.tunnels[] | [.id, .name, .kind, .competition_name, .updated_at] | map(gsub("[\t\n\r]"; " ")) | @tsv' \
+		"$TMP/fleet.json"
+}
+
+# vpn_local: one line per local tunnel: n TAB id TAB kind TAB updated_at TAB
+# name.
+vpn_local() {
+	local f
+	for f in "$VPN"/*.meta; do
+		[[ -e "$f" ]] || continue
+		printf '%s\t%s\n' "$(basename "$f" .meta)" "$(head -n 1 "$f")"
+	done
+}
+
+# assigned <tunnel id>: the tunnel is in the snapshot.
+assigned() {
+	jq -e --arg id "$1" '.tunnels[] | select(.id == $id)' "$TMP/fleet.json" >/dev/null
+}
+
+vpn_status() {
+	local id name kind comp _u n state
+	need_jq
+	snapshot
+	if [[ "$(jq '.tunnels | length' "$TMP/fleet.json")" == 0 ]]; then
+		printf 'No tunnels are assigned to you.\n'
+	else
+		{
+			printf 'TUNNEL\tKIND\tCOMPETITION\tSTATE\tLOCAL\n'
+			while IFS="$TAB" read -r id name kind comp _u; do
+				n="$(vpn_name "$id")" state=down
+				if vpn_is_up "$n" "$kind"; then state=up; fi
+				[[ "$kind" != ssh ]] || n="$n, SOCKS 127.0.0.1:$(ssh_port "$id")"
+				printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$kind" "$comp" "$state" "$n"
+			done < <(vpn_tunnels)
+		} | table
+	fi
+	while IFS="$TAB" read -r n id kind _u name; do
+		assigned "$id" || printf '%s (%s) is no longer yours: take it down with %s vpn up\n' "$name" "$n" "$PROG"
+	done < <(vpn_local)
+}
+
+# vpn_match <id> <name> <n> <targets...>: the tunnel is one of the targets
+# (all when there are none).
+vpn_match() {
+	local id="$1" name n="$3" t
+	name="$(lower "$2")"
+	shift 3
+	(($#)) || return 0
+	for t in "$@"; do
+		t="$(lower "$t")"
+		if [[ "$t" == "$id" || "$t" == "$name" || "$t" == "$n" ]]; then return 0; fi
+	done
+	return 1
+}
+
+vpn_up() {
+	local id name kind comp updated n _id _k _u _name meta any=false
+	need_jq
+	snapshot
+	mkdir -p -- "$VPN"
+	chmod 700 "$VPN"
+	if (($# == 0)); then # take down what is no longer this supervisor's
+		while IFS="$TAB" read -r n _id _k _u _name; do
+			assigned "$_id" && continue
+			vpn_down_one "$n" "$_k"
+			printf 'down %s: no longer yours\n' "$_name"
+		done < <(vpn_local)
+	fi
+	while IFS="$TAB" read -r id name kind comp updated; do
+		n="$(vpn_name "$id")"
+		vpn_match "$id" "$name" "$n" "$@" || continue
+		any=true
+		meta="$(head -n 1 "$VPN/$n.meta" 2>/dev/null || true)"
+		if [[ "$meta" == "$id$TAB$kind$TAB$updated$TAB"* ]] && vpn_is_up "$n" "$kind"; then
+			printf 'up %s (%s): already connected\n' "$name" "$kind"
+			continue
+		fi
+		[[ -z "$meta" ]] || vpn_down_one "$n" "$kind" # changed: connect again
+		jcall GET "/me/fleet/tunnels/$(urlencode "$id")"
+		vpn_write "$n" "$kind"
+		printf '%s\t%s\t%s\t%s\n' "$id" "$kind" "$updated" "$name" | secret "$VPN/$n.meta"
+		if ! vpn_connect "$n" "$kind" "$id"; then
+			printf '%s: could not connect %s (%s); tell your user\n' "$PROG" "$name" "$kind" >&2
+			continue
+		fi
+		case "$kind" in
+		ssh) printf 'up %s (ssh): SOCKS proxy on 127.0.0.1:%s for the workers of %s\n' "$name" "$(ssh_port "$id")" "$comp" ;;
+		socks5 | http) printf 'up %s (%s): for the workers of %s\n' "$name" "$kind" "$comp" ;;
+		*) printf 'up %s (%s): interface %s\n' "$name" "$kind" "$n" ;;
+		esac
+		case "$kind" in
+		ssh | socks5 | http) printf '  Workers of %s get the proxy when launched: restart the running ones.\n' "$comp" ;;
+		esac
+	done < <(vpn_tunnels)
+	if [[ "$any" != true ]]; then
+		(($# == 0)) || die "vpn up: no tunnel $* is assigned to you; see: $PROG vpn"
+		printf 'No tunnels are assigned to you.\n'
+	fi
+}
+
+vpn_down() {
+	local n id kind _u name any=false
+	while IFS="$TAB" read -r n id kind _u name; do
+		vpn_match "$id" "$name" "$n" "$@" || continue
+		any=true
+		vpn_down_one "$n" "$kind"
+		printf 'down %s (%s)\n' "$name" "$kind"
+	done < <(vpn_local)
+	[[ "$any" == true ]] || printf 'No tunnel to take down.\n'
+}
+
+# pane_env <worker id>: PENV, the environment of the worker's pane: PANE_ENV,
+# plus the proxy variables when the worker's competition has a proxy tunnel
+# of this supervisor (from the snapshot in $TMP/fleet.json). NO_PROXY keeps
+# Centrum itself direct.
+PENV=()
+pane_env() {
+	PENV=("${PANE_ENV[@]}")
+	local line id kind url host
+	line="$(jq -r --arg w "$1" '(.workers[] | select(.id == $w) | .challenge.competition_id // empty) as $c
+		| .tunnels[] | select(.competition_id == $c and (.kind == "ssh" or .kind == "socks5" or .kind == "http"))
+		| [.id, .kind] | @tsv' "$TMP/fleet.json" | head -n 1)"
+	[[ -n "$line" ]] || return 0
+	IFS="$TAB" read -r id kind <<<"$line"
+	if [[ "$kind" == ssh ]]; then
+		url="socks5h://127.0.0.1:$(ssh_port "$id")"
+	elif [[ -s "$VPN/$(vpn_name "$id").url" ]]; then
+		url="$(head -n 1 "$VPN/$(vpn_name "$id").url")"
+	else
+		printf '%s: the %s tunnel of this competition is not up: run %s vpn up, then restart the worker\n' \
+			"$PROG" "$kind" "$PROG" >&2
+		return 0
+	fi
+	host="${CENTRUM_URL#*://}"
+	host="${host%%/*}"
+	if [[ "$host" == \[* ]]; then host="${host%%]*}" host="${host#[}"; else host="${host%:*}"; fi
+	host="localhost,127.0.0.1,::1,$host"
+	PENV+=(-e "ALL_PROXY=$url" -e "all_proxy=$url" -e "HTTP_PROXY=$url" -e "http_proxy=$url"
+		-e "HTTPS_PROXY=$url" -e "https_proxy=$url" -e "NO_PROXY=$host" -e "no_proxy=$host")
+}
+
+cmd_vpn() {
+	local sub="${1:-status}"
+	shift || true
+	case "$sub" in
+	status) vpn_status ;;
+	up) vpn_up "$@" ;;
+	down) vpn_down "$@" ;;
+	*) die "vpn: unknown command $sub (see $PROG help)" ;;
+	esac
 }
 
 cmd_fleet() {
@@ -1019,6 +1349,7 @@ main() {
 	flag) cmd_flag "$@" ;;
 	flags) call GET /me/flags && show ;;
 	fleet) cmd_fleet "$@" ;;
+	vpn) cmd_vpn "$@" ;;
 	me)
 		FORMAT=json
 		call GET /me && show

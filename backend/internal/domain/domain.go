@@ -45,6 +45,18 @@ const (
 
 func (k ProviderKind) Valid() bool { return k == ProviderCTFd || k == ProviderManual }
 
+// TunnelKind names a tunnel's protocol; package tunnel has a driver for each
+// (docs/src/content/docs/server/tunnels.md).
+type TunnelKind string
+
+const (
+	TunnelWireGuard TunnelKind = "wireguard"
+	TunnelOpenVPN   TunnelKind = "openvpn"
+	TunnelSSH       TunnelKind = "ssh"
+	TunnelSOCKS5    TunnelKind = "socks5"
+	TunnelHTTP      TunnelKind = "http"
+)
+
 // IntegrationAuthMode is how Centrum authenticates to the provider.
 type IntegrationAuthMode string
 

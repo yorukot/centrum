@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"sort"
 	"sync"
@@ -58,6 +59,11 @@ type Config struct {
 	// Network restricts the addresses the adapter may connect to (SSRF
 	// guard); the zero value allows public addresses only.
 	Network Network
+	// Dial, when set, opens every connection instead of a guarded direct
+	// dial: the competition's server tunnel, which applies Network itself to
+	// what it dials outside the tunnel
+	// (docs/src/content/docs/server/tunnels.md).
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// HTTPClient overrides the adapter's client (tests). Adapters that need a
 	// cookie jar or a redirect policy copy its Transport, which then replaces
 	// the Network check.

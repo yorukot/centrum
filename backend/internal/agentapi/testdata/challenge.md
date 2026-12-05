@@ -14,6 +14,7 @@ tags: sqli, easy
 http://baby-sqli.acme.ctf:8080
 ```weird```
 ````
+The competition's hosts are behind a VPN or tunnel, which your user or supervisor connects on this machine. If you can't reach them, say so in your status instead of concluding the service is down.
 
 ## Files (3)
 F1 chall.zip · 1.2 MB · provider

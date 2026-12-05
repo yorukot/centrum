@@ -91,6 +91,7 @@ type CreateCompetitionRequest struct {
 	SyncEnabled         *bool               `json:"sync_enabled"`
 	SyncIntervalSeconds *int32              `json:"sync_interval_seconds"`
 	Integration         *IntegrationInput   `json:"integration"`
+	Tunnel              *ServerTunnelInput  `json:"tunnel"`
 }
 
 type UpdateCompetitionRequest struct {

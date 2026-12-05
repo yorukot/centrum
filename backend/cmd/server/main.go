@@ -17,6 +17,7 @@ import (
 	"github.com/yorukot/centrum/backend/internal/app"
 	"github.com/yorukot/centrum/backend/internal/config"
 	"github.com/yorukot/centrum/backend/internal/db"
+	"github.com/yorukot/centrum/backend/internal/integration"
 	"github.com/yorukot/centrum/backend/internal/server"
 )
 
@@ -97,6 +98,7 @@ func run() error {
 		logger.Warn("http shutdown", "error", err)
 	}
 	deps.Background.Stop()
+	integration.CloseAll() // the server tunnels, once no synchronisation runs
 	logger.Info("stopped")
 	return nil
 }

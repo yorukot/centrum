@@ -178,8 +178,8 @@ func TestGoldenChallenge(t *testing.T) {
 	c := api.MyChallenge{
 		Challenge: header, ProgressState: domain.ProgressActive, Tags: []string{"sqli", "easy"},
 		Description:    "Log in as **admin**.\n\n## Not a section\nThe flag is in the `users` table.",
-		ConnectionInfo: "http://baby-sqli.acme.ctf:8080\n```weird```",
-		Files:          []api.MyFile{chall, {Ref: "F2", Number: 2, Name: "notes.txt", Kind: domain.AttachmentArtifact, Size: i64Ptr(300), UploadedBy: "Alice", UploadedByKind: domain.ActorHuman, Path: "/me/files/F2", CreatedAt: ago(time.Hour)}, exploit},
+		ConnectionInfo: "http://baby-sqli.acme.ctf:8080\n```weird```", BehindTunnel: true,
+		Files: []api.MyFile{chall, {Ref: "F2", Number: 2, Name: "notes.txt", Kind: domain.AttachmentArtifact, Size: i64Ptr(300), UploadedBy: "Alice", UploadedByKind: domain.ActorHuman, Path: "/me/files/F2", CreatedAt: ago(time.Hour)}, exploit},
 		Participants: []api.MyParticipant{
 			{Name: "claude-2", Kind: domain.ParticipantAgent, You: true, Status: domain.StatusWorking, Objective: strPtr("dump users"), LastActiveAt: agoPtr(0)},
 			{Name: "codex-web", Kind: domain.ParticipantAgent, Status: domain.StatusBlocked, Objective: strPtr("need the\nschema"), LastActiveAt: agoPtr(90 * time.Second)},
