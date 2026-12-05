@@ -20,7 +20,9 @@ export const REALTIME_EVENT_TYPES: readonly RealtimeEventType[] = [
 	'prompt.updated',
 	'agent.assigned',
 	'flag.created',
-	'flag.updated'
+	'flag.updated',
+	'agent.updated',
+	'supervisor.message.created'
 ];
 
 export type ConnectionState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';

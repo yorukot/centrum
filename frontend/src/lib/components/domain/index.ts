@@ -14,6 +14,7 @@ export { default as CategoryBadge } from './CategoryBadge.svelte';
 export { default as PointsLabel } from './PointsLabel.svelte';
 export { default as ReportedStatusBadge } from './ReportedStatusBadge.svelte';
 export { default as FreshnessIndicator } from './FreshnessIndicator.svelte';
+export { default as HealthBadge } from './HealthBadge.svelte';
 export { default as MessageKindIcon } from './MessageKindIcon.svelte';
 export { default as MessageKindBadge } from './MessageKindBadge.svelte';
 export { MESSAGE_KIND_ICON } from './messageKind';

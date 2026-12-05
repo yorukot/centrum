@@ -27,6 +27,7 @@
 	import { ChallengeChoices } from './challenge-choices.svelte';
 	import ChallengePicker from './ChallengePicker.svelte';
 	import HarnessChips from './HarnessChips.svelte';
+	import ModelInput from './ModelInput.svelte';
 
 	/**
 	 * Create one agent or many (up to 50), each with its first token, optionally assigned to
@@ -297,14 +298,7 @@
 					/>
 				</Field>
 				<Field label="Model" for="agent-model" optional error={fieldErrors.model}>
-					<Input
-						id="agent-model"
-						bind:value={model}
-						placeholder="claude-opus-4"
-						maxlength={100}
-						autocomplete="off"
-						invalid={!!fieldErrors.model}
-					/>
+					<ModelInput id="agent-model" bind:value={model} invalid={!!fieldErrors.model} />
 				</Field>
 			</div>
 			<HarnessChips bind:value={harness} class="-mt-2" />

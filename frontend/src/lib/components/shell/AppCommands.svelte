@@ -7,6 +7,7 @@
 		LogOut,
 		LayoutDashboard,
 		ListTodo,
+		Network,
 		NotebookText,
 		PanelLeft,
 		Plus,
@@ -137,6 +138,15 @@
 				icon: Bot,
 				keywords: ['new agent', 'token', 'agents.md'],
 				href: '/agents?new=1',
+				priority: -5
+			},
+			{
+				id: 'supervisor.create',
+				label: 'Create supervisor',
+				group: 'Agents',
+				icon: Network,
+				keywords: ['new supervisor', 'fleet', 'tmux', 'launch', 'workers'],
+				href: '/agents?new=supervisor',
 				priority: -5
 			},
 			{

@@ -21,7 +21,7 @@ export function isOwnAgent(agent: Pick<Agent, 'owner'>): boolean {
 	return !!app.user && agent.owner.id === app.user.id;
 }
 
-/** "claude-code · claude-opus-4", or whatever part is set. */
+/** "claude-code · claude-opus-5-5 (high)", or whatever part is set. */
 export function harnessModel(agent: Pick<Agent, 'harness' | 'model'>): string {
 	return [agent.harness, agent.model].filter(Boolean).join(' · ');
 }

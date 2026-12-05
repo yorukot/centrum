@@ -22,6 +22,11 @@ export type ReportedStatus = 'working' | 'idle' | 'blocked' | 'finished';
 /** Computed by the API from last_seen_at; never stored. */
 export type Freshness = 'recent' | 'stale' | 'unknown';
 
+/** An agent works on challenges (`worker`) or launches and watches workers (`supervisor`). */
+export type AgentKind = 'worker' | 'supervisor';
+/** A worker's process as its supervisor reports it. Centrum never observes the process. */
+export type AgentHealthState = 'starting' | 'running' | 'waiting' | 'stuck' | 'crashed' | 'stopped';
+
 export type MessageKind = 'discussion' | 'finding' | 'progress' | 'blocker' | 'request';
 export type RecipientType = 'all' | 'agents';
 export type ActorKind = 'human' | 'agent' | 'system';
@@ -37,6 +42,14 @@ export const REPORTED_STATUSES: readonly ReportedStatus[] = [
 	'finished'
 ];
 export const FRESHNESS_VALUES: readonly Freshness[] = ['recent', 'stale', 'unknown'];
+export const AGENT_HEALTH_STATES: readonly AgentHealthState[] = [
+	'starting',
+	'running',
+	'waiting',
+	'stuck',
+	'crashed',
+	'stopped'
+];
 export const MESSAGE_KINDS: readonly MessageKind[] = [
 	'discussion',
 	'finding',
@@ -61,6 +74,15 @@ export const REPORTED_STATUS_LABEL: Record<ReportedStatus, string> = {
 	idle: 'Idle',
 	blocked: 'Blocked',
 	finished: 'Finished'
+};
+
+export const AGENT_HEALTH_LABEL: Record<AgentHealthState, string> = {
+	starting: 'Starting',
+	running: 'Running',
+	waiting: 'Waiting',
+	stuck: 'Stuck',
+	crashed: 'Crashed',
+	stopped: 'Stopped'
 };
 
 export const MESSAGE_KIND_LABEL: Record<MessageKind, string> = {

@@ -19,9 +19,18 @@
 		/** Selected challenge IDs (at most one unless `multiple`). */
 		value?: string[];
 		multiple?: boolean;
+		/** Shown when nothing is picked. */
+		placeholder?: string;
+		'aria-label'?: string;
 	}
 
-	let { choices, value = $bindable([]), multiple = false }: Props = $props();
+	let {
+		choices,
+		value = $bindable([]),
+		multiple = false,
+		placeholder = 'Not assigned',
+		'aria-label': ariaLabel = multiple ? 'Assign to challenges' : 'Assign to challenge'
+	}: Props = $props();
 
 	let open = $state(false);
 
@@ -142,11 +151,11 @@
 			header={filters}
 			bind:value
 			bind:open
-			placeholder="Not assigned"
+			{placeholder}
 			searchPlaceholder="Search challenges…"
 			{emptyText}
 			item={challengeItem}
-			aria-label="Assign to challenges"
+			aria-label={ariaLabel}
 			class="min-w-0 flex-1"
 			contentClass="w-80"
 		/>
@@ -157,11 +166,11 @@
 			bind:value={() => value[0] ?? '', (v) => (value = v ? [v] : [])}
 			bind:open
 			allowDeselect
-			placeholder="Not assigned"
+			{placeholder}
 			searchPlaceholder="Search challenges…"
 			{emptyText}
 			item={challengeItem}
-			aria-label="Assign to challenge"
+			aria-label={ariaLabel}
 			class="min-w-0 flex-1"
 			contentClass="w-80"
 		/>

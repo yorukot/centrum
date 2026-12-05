@@ -13,6 +13,7 @@
 		Flag,
 		Group,
 		KeyRound,
+		Network,
 		Plus,
 		RefreshCw,
 		Search,
@@ -24,6 +25,7 @@
 	} from '@lucide/svelte';
 	import { api, realtime, unwrap } from '$lib/api';
 	import FreshnessIndicator from '$lib/components/domain/FreshnessIndicator.svelte';
+	import HealthBadge from '$lib/components/domain/HealthBadge.svelte';
 	import Page from '$lib/components/shell/Page.svelte';
 	import Avatar from '$lib/components/ui/Avatar.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -36,6 +38,7 @@
 	import Kbd from '$lib/components/ui/Kbd.svelte';
 	import List from '$lib/components/ui/List.svelte';
 	import ListRow from '$lib/components/ui/ListRow.svelte';
+	import RelativeTime from '$lib/components/ui/RelativeTime.svelte';
 	import SkeletonList from '$lib/components/ui/SkeletonList.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { toast } from '$lib/components/ui/toast';
@@ -55,6 +58,7 @@
 	} from '$lib/features/agents/agent-list';
 	import { ChallengeChoices } from '$lib/features/agents/challenge-choices.svelte';
 	import CreateAgentsDialog from '$lib/features/agents/CreateAgentsDialog.svelte';
+	import CreateSupervisorDialog from '$lib/features/agents/CreateSupervisorDialog.svelte';
 	import GenerateAgentsMdDialog from '$lib/features/agents/GenerateAgentsMdDialog.svelte';
 	import { copyFullAgentsMd } from '$lib/features/agents/bulk';
 	import RotateTokenDialog from '$lib/features/agents/RotateTokenDialog.svelte';
@@ -64,6 +68,11 @@
 		isOwnAgent,
 		type Agent
 	} from '$lib/features/agents/agents';
+	import {
+		isSupervisor,
+		isUnsupervised,
+		type SupervisorMessage
+	} from '$lib/features/agents/supervisors';
 	import { useCommands } from '$lib/keyboard/commands.svelte';
 	import { useListNavigation } from '$lib/keyboard/list-navigation.svelte';
 	import { useShortcut } from '$lib/keyboard/shortcuts.svelte';
@@ -83,6 +92,7 @@
 
 	let query = $state('');
 	let createOpen = $state(false);
+	let createSupervisorOpen = $state(false);
 	let archiveOpen = $state(false);
 
 	const agents = new Resource(async () => {
@@ -102,9 +112,39 @@
 
 	// Assignments change from other tabs, the challenge page and agents themselves.
 	const refresh = debounce(() => void agents.reload({ silent: true }), 400);
+
+	/**
+	 * `agent.updated` (health, rename, archive, new workers): replace a listed agent in place;
+	 * anything that changes the set of agents or a supervisor's worker count reloads.
+	 */
+	function agentUpdated(next: Agent) {
+		const list = agents.data;
+		const current = list?.find((a) => a.id === next.id);
+		if (!list || !current || !!current.archived_at !== !!next.archived_at) {
+			refresh();
+			return;
+		}
+		agents.set(list.map((a) => (a.id === next.id ? next : a)));
+	}
+
+	/** A supervisor's report moves its "last report" time. */
+	function supervisorMessage(message: SupervisorMessage) {
+		const list = agents.data;
+		if (!list || message.sender_kind !== 'supervisor') return;
+		agents.set(
+			list.map((a) =>
+				a.id === message.supervisor_id && a.fleet
+					? { ...a, fleet: { ...a.fleet, last_report_at: message.created_at } }
+					: a
+			)
+		);
+	}
+
 	$effect(() => {
 		const offs = [
 			realtime.on('agent.assigned', () => refresh()),
+			realtime.on('agent.updated', (e) => agentUpdated(e.data.agent)),
+			realtime.on('supervisor.message.created', (e) => supervisorMessage(e.data.message)),
 			realtime.onReconnect(() => refresh())
 		];
 		return () => {
@@ -137,13 +177,16 @@
 		rotateOpen = true;
 	}
 
-	// `?new=1` (palette "Create agent", other pages) opens the dialog once.
+	// `?new=1` (palette "Create agent", other pages) opens the dialog once; `?new=supervisor`
+	// (palette "Create supervisor") the supervisor's.
 	$effect(() => {
-		if (page.url.searchParams.get('new') !== '1') return;
+		const which = page.url.searchParams.get('new');
+		if (which !== '1' && which !== 'supervisor') return;
 		// Open after the URL is cleaned up, so the navigation cannot race the dialog.
-		void goto('/agents', { replaceState: true, keepFocus: true, noScroll: true }).then(
-			() => (createOpen = true)
-		);
+		void goto('/agents', { replaceState: true, keepFocus: true, noScroll: true }).then(() => {
+			if (which === 'supervisor') createSupervisorOpen = true;
+			else createOpen = true;
+		});
 	});
 
 	const me = $derived(app.user?.id);
@@ -160,21 +203,44 @@
 	}
 
 	const all = $derived(agents.data ?? []);
+	// Supervisors have their own section above the list; the list, its filters and its
+	// groups are the other agents.
+	const supervisors = $derived(all.filter(isSupervisor));
+	const workers = $derived(all.filter((a) => !isSupervisor(a)));
+	const supervisorsById = $derived(new Map(supervisors.map((s) => [s.id, s])));
 	const list = $derived(
-		buildAgentList(all, {
+		buildAgentList(workers, {
 			query,
 			filters: display.filters,
 			grouping: display.grouping,
 			ordering: display.ordering,
 			searchText: (a) => ownerLabel(a),
 			competitionRank,
-			ownerId: display.owner === 'mine' ? (me ?? null) : null
+			ownerId: display.owner === 'mine' ? (me ?? null) : null,
+			supervisors: supervisorsById
 		})
 	);
+	/** Supervisors in the Mine/Everyone scope that match the search, by name. */
+	const shownSupervisors = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		const mine = display.owner === 'mine';
+		return supervisors
+			.filter((s) => !mine || s.owner.id === me)
+			.filter(
+				(s) =>
+					!q ||
+					[s.name, s.owner.display_name, s.harness ?? '', s.model ?? '', ownerLabel(s)]
+						.join(' ')
+						.toLowerCase()
+						.includes(q)
+			)
+			.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+	});
+	const supervisorsCollapsed = $derived(display.isCollapsed('supervisors'));
 	/** Others' agents hidden by "Mine" (offered in the empty state). */
 	const othersHidden = $derived(display.owner === 'mine' && all.some((a) => a.owner.id !== me));
 	const groups = $derived(list.groups);
-	const options = $derived(filterOptions(all, competitionRank));
+	const options = $derived(filterOptions(workers, competitionRank, supervisorsById));
 	const filtersActive = $derived(display.filterCount > 0 || query.trim() !== '');
 	const emptyDescription = $derived.by(() => {
 		const q = query.trim();
@@ -185,12 +251,14 @@
 		return mine ? 'You do not own any agents yet.' : 'No agents to show.';
 	});
 
+	/** Group headers over the list: always when grouped, and under the supervisors' section. */
+	const headed = $derived(display.grouping !== 'none' || shownSupervisors.length > 0);
+
 	/** Rows in display order, without collapsed groups: keyboard navigation and selection. */
-	const rows = $derived(
-		groups.flatMap((g) =>
-			display.grouping !== 'none' && display.isCollapsed(g.key) ? [] : g.agents
-		)
-	);
+	const rows = $derived([
+		...(supervisorsCollapsed ? [] : shownSupervisors),
+		...groups.flatMap((g) => (headed && display.isCollapsed(g.key) ? [] : g.agents))
+	]);
 
 	// Challenge points for the challenge headers: the current competition's come with the
 	// app, other competitions' are fetched once when an agent is assigned there.
@@ -248,6 +316,15 @@
 		}
 	});
 	useShortcut({
+		id: 'agents:create-supervisor',
+		keys: 'shift+c',
+		description: 'Create a supervisor',
+		group: 'Agents',
+		handler: () => {
+			createSupervisorOpen = true;
+		}
+	});
+	useShortcut({
 		id: 'agents:display',
 		keys: 'v',
 		description: 'Display options',
@@ -277,7 +354,7 @@
 			icon: Flag,
 			keywords: ['assign', 'reassign', 'challenge'],
 			priority: 9,
-			when: () => !!focused && !focused.archived_at,
+			when: () => !!focused && !focused.archived_at && !isSupervisor(focused),
 			run: () => focused && openAssign(focused)
 		},
 		{
@@ -407,10 +484,28 @@
 		event.preventDefault();
 		event.stopPropagation();
 	}
+
+	/** A plain click opens the row (it is a link); modifier clicks select. */
+	function rowClick(agent: Agent, event: MouseEvent) {
+		if (event.metaKey || event.ctrlKey || event.shiftKey) {
+			event.preventDefault();
+			if (event.shiftKey) nav.selectRange(agent.id);
+			else nav.toggleSelected(agent.id);
+		}
+	}
 </script>
 
 <Page breadcrumbs={[{ label: 'Agents', icon: Bot }]}>
 	{#snippet actions()}
+		<Button
+			size="sm"
+			icon={Network}
+			tooltip="Create a supervisor that launches and watches workers on your machine"
+			shortcut="shift+c"
+			onclick={() => (createSupervisorOpen = true)}
+		>
+			New supervisor
+		</Button>
 		<Button
 			variant="primary"
 			size="sm"
@@ -430,7 +525,7 @@
 			onShowArchivedChange={(v) => (showArchived.current = v)}
 			bind:query
 			bind:displayOpen
-			shown={list.shown}
+			shown={list.shown + shownSupervisors.length}
 			total={all.length}
 		/>
 	{/snippet}
@@ -443,13 +538,18 @@
 		<EmptyState
 			icon={Bot}
 			title="No agents yet"
-			description="Create one identity per independently running agent — one at a time or up to 50 at once. Each gets its own revocable token and a personalised AGENTS.md. Centrum never runs agents itself."
+			description="Create one identity per independently running agent — one at a time or up to 50 at once. Each gets its own revocable token and a personalised AGENTS.md. Centrum never runs agents itself; a supervisor that you run can launch them for you."
 		>
-			<Button variant="primary" size="sm" icon={Plus} onclick={() => (createOpen = true)}>
-				Create agents
-			</Button>
+			<div class="flex items-center gap-2">
+				<Button size="sm" icon={Network} onclick={() => (createSupervisorOpen = true)}>
+					New supervisor
+				</Button>
+				<Button variant="primary" size="sm" icon={Plus} onclick={() => (createOpen = true)}>
+					Create agents
+				</Button>
+			</div>
 		</EmptyState>
-	{:else if list.shown === 0}
+	{:else if list.shown === 0 && shownSupervisors.length === 0}
 		<EmptyState icon={Search} size="sm" title="No matching agents" description={emptyDescription}>
 			{#if othersHidden}
 				<Button size="sm" onclick={() => (display.owner = 'everyone')}>
@@ -462,8 +562,41 @@
 		</EmptyState>
 	{:else}
 		<List label="Agents" class="pb-16">
+			{#if shownSupervisors.length}
+				<GroupHeader
+					label="Supervisors"
+					count={shownSupervisors.length}
+					open={!supervisorsCollapsed}
+					onOpenChange={(open) => display.setCollapsed('supervisors', !open)}
+					controls="agents-supervisors"
+				>
+					{#snippet icon()}<Network class="size-3.5 text-faint" />{/snippet}
+					{#snippet meta()}
+						<span class="truncate">Launch and watch workers on their owner's machine</span>
+					{/snippet}
+				</GroupHeader>
+				{#if !supervisorsCollapsed}
+					<div id="agents-supervisors">
+						{#each shownSupervisors as supervisor (supervisor.id)}
+							{@render supervisorRow(supervisor)}
+						{/each}
+					</div>
+				{/if}
+			{/if}
+			{#if list.shown === 0 && filtersActive}
+				<EmptyState
+					icon={Search}
+					size="sm"
+					title="No matching agents"
+					description={emptyDescription}
+				>
+					{#if filtersActive}
+						<Button size="sm" icon={X} onclick={clearAll}>Clear filters</Button>
+					{/if}
+				</EmptyState>
+			{/if}
 			{#each groups as group (group.key)}
-				{@const grouped = display.grouping !== 'none'}
+				{@const grouped = headed}
 				{@const collapsed = grouped && display.isCollapsed(group.key)}
 				{#if grouped}
 					{@const points = group.challengeId ? pointsOf(group.challengeId) : undefined}
@@ -473,7 +606,11 @@
 						open={!collapsed}
 						onOpenChange={(open) => display.setCollapsed(group.key, !open)}
 						controls="agents-group-{group.key}"
-						href={group.challengeId ? `/challenges/${group.challengeId}` : undefined}
+						href={group.challengeId
+							? `/challenges/${group.challengeId}`
+							: group.supervisorId && !group.archived
+								? `/agents/${group.supervisorId}`
+								: undefined}
 					>
 						{#snippet icon()}
 							{@render groupIcon(group.status, group.none)}
@@ -485,6 +622,9 @@
 							{#if points !== undefined}
 								<span aria-hidden="true">·</span>
 								<span class="shrink-0 tabular">{points} pts</span>
+							{/if}
+							{#if group.supervisorId && group.archived}
+								<span>archived · its workers are unsupervised</span>
 							{/if}
 						{/snippet}
 					</GroupHeader>
@@ -522,41 +662,162 @@
 		<Trophy class="size-3.5 text-faint" />
 	{:else if display.grouping === 'harness'}
 		<Terminal class="size-3.5 text-faint" />
+	{:else if display.grouping === 'supervisor'}
+		<Network class="size-3.5 text-faint" />
 	{/if}
 {/snippet}
 
-{#snippet row(agent: Agent)}
+<!-- The row's checkbox: plain clicks must not navigate the row link. -->
+{#snippet selectBox(agent: Agent)}
 	{@const selected = nav.isSelected(agent.id)}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<span
+		class={cn(
+			'-ml-1 flex w-4 shrink-0 justify-center opacity-0 group-hover/row:opacity-100 group-data-focused/row:opacity-100',
+			(selected || nav.selected.size > 0) && 'opacity-100'
+		)}
+		onclick={stop}
+	>
+		<Checkbox
+			checked={selected}
+			onCheckedChange={() => nav.toggleSelected(agent.id)}
+			aria-label="Select {agent.name}"
+			tabindex={-1}
+		/>
+	</span>
+{/snippet}
+
+{#snippet supervisorRow(supervisor: Agent)}
+	{@const fleet = supervisor.fleet}
+	<ListRow
+		{...nav.rowProps(supervisor)}
+		href="/agents/{supervisor.id}"
+		density="compact"
+		class="gap-2.5"
+		onclick={(event: MouseEvent) => rowClick(supervisor, event)}
+	>
+		{@render selectBox(supervisor)}
+		<Avatar
+			name={supervisor.name}
+			kind="agent"
+			colorKey={supervisor.id}
+			size="xs"
+			class={supervisor.archived_at ? 'opacity-50' : ''}
+		/>
+		<span
+			class={cn(
+				'min-w-0 shrink truncate font-medium',
+				supervisor.archived_at ? 'text-muted' : 'text-fg'
+			)}
+		>
+			{supervisor.name}
+		</span>
+		{#if supervisor.archived_at}
+			<Badge icon={Archive}>Archived</Badge>
+		{/if}
+		{#if harnessModel(supervisor)}
+			<span class="hidden min-w-0 truncate text-xs text-faint sm:block">
+				{harnessModel(supervisor)}
+			</span>
+		{/if}
+		<span class="flex-1"></span>
+		<span class="hidden w-36 min-w-0 items-center gap-1.5 text-xs text-muted md:flex">
+			<Avatar
+				name={supervisor.owner.display_name}
+				src={userAvatarUrl(supervisor.owner)}
+				colorKey={supervisor.owner.id}
+				size="xs"
+			/>
+			<span class="truncate">{ownerLabel(supervisor)}</span>
+		</span>
+		<span class="hidden w-52 min-w-0 items-center gap-1.5 px-1.5 text-xs text-muted md:flex">
+			<Bot class="size-3.5 shrink-0 text-faint" />
+			<span class="shrink-0 tabular">
+				{fleet?.worker_count ?? 0}
+				{fleet?.worker_count === 1 ? 'worker' : 'workers'}
+			</span>
+			<span class="text-faint" aria-hidden="true">·</span>
+			{#if fleet?.last_report_at}
+				<RelativeTime date={fleet.last_report_at} prefix="reported" class="truncate text-faint" />
+			{:else}
+				<span class="truncate text-faint">no reports yet</span>
+			{/if}
+		</span>
+		<Tooltip content="{supervisor.active_token_count} active tokens">
+			{#snippet trigger({ props })}
+				<span
+					{...props}
+					class={cn(
+						'hidden w-9 items-center gap-1 tabular text-xs md:flex',
+						supervisor.active_token_count ? 'text-muted' : 'text-faint'
+					)}
+				>
+					<KeyRound class="size-3.5" />{supervisor.active_token_count}
+				</span>
+			{/snippet}
+		</Tooltip>
+		<span class="flex w-28 justify-end">
+			<FreshnessIndicator freshness={supervisor.freshness} lastSeenAt={supervisor.last_seen_at} />
+		</span>
+		<!-- Row menu (must not navigate the row). -->
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<span class="-mr-1 flex w-7 justify-end" onclick={stop}>
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button
+							{...props}
+							variant="ghost"
+							size="xs"
+							icon={Ellipsis}
+							tabindex={-1}
+							aria-label="Actions for {supervisor.name}"
+							class="opacity-0 group-hover/row:opacity-100 group-data-focused/row:opacity-100 data-[state=open]:opacity-100"
+						/>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="end" class="min-w-52">
+					<DropdownMenu.Item icon={ExternalLink} onSelect={() => goto(`/agents/${supervisor.id}`)}>
+						Open
+					</DropdownMenu.Item>
+					{#if !supervisor.archived_at}
+						{#if (fleet?.worker_count ?? 0) > 0}
+							<DropdownMenu.Item
+								icon={Bot}
+								onSelect={() => display.setFilters({ supervisors: [supervisor.id] })}
+							>
+								Show its workers
+							</DropdownMenu.Item>
+						{/if}
+						<DropdownMenu.Separator />
+						{#if isOwnAgent(supervisor)}
+							<DropdownMenu.Item icon={Copy} onSelect={() => void copyAgentsMd(supervisor)}>
+								Copy AGENTS.md
+							</DropdownMenu.Item>
+							<DropdownMenu.Item icon={RefreshCw} onSelect={() => openRotate(supervisor)}>
+								Rotate token
+							</DropdownMenu.Item>
+						{:else}
+							<p class="max-w-56 px-2 py-1.5 text-xs text-faint">
+								Only {supervisor.owner.display_name} can copy this supervisor's AGENTS.md.
+							</p>
+						{/if}
+					{/if}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+		</span>
+	</ListRow>
+{/snippet}
+
+{#snippet row(agent: Agent)}
 	<ListRow
 		{...nav.rowProps(agent)}
 		href="/agents/{agent.id}"
 		density="compact"
 		class="gap-2.5"
-		onclick={(event: MouseEvent) => {
-			// Plain click opens (it is a link); modifier clicks select.
-			if (event.metaKey || event.ctrlKey || event.shiftKey) {
-				event.preventDefault();
-				if (event.shiftKey) nav.selectRange(agent.id);
-				else nav.toggleSelected(agent.id);
-			}
-		}}
+		onclick={(event: MouseEvent) => rowClick(agent, event)}
 	>
-		<!-- The row is a link: the checkbox must not navigate. -->
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<span
-			class={cn(
-				'-ml-1 flex w-4 shrink-0 justify-center opacity-0 group-hover/row:opacity-100 group-data-focused/row:opacity-100',
-				(selected || nav.selected.size > 0) && 'opacity-100'
-			)}
-			onclick={stop}
-		>
-			<Checkbox
-				checked={selected}
-				onCheckedChange={() => nav.toggleSelected(agent.id)}
-				aria-label="Select {agent.name}"
-				tabindex={-1}
-			/>
-		</span>
+		{@render selectBox(agent)}
 		<Avatar
 			name={agent.name}
 			kind="agent"
@@ -574,6 +835,12 @@
 		</span>
 		{#if agent.archived_at}
 			<Badge icon={Archive}>Archived</Badge>
+		{:else if agent.supervisor_id}
+			<HealthBadge
+				health={agent.health}
+				unsupervised={isUnsupervised(agent, supervisorsById)}
+				supervisorName={supervisorsById.get(agent.supervisor_id)?.name}
+			/>
 		{/if}
 		{#if harnessModel(agent)}
 			<span class="hidden min-w-0 truncate text-xs text-faint sm:block">
@@ -799,6 +1066,8 @@
 <RotateTokenDialog bind:open={rotateOpen} agent={rotateTarget} onRotated={() => refresh()} />
 
 <CreateAgentsDialog bind:open={createOpen} onCreated={agentsCreated} />
+
+<CreateSupervisorDialog bind:open={createSupervisorOpen} onCreated={agentsCreated} />
 
 <GenerateAgentsMdDialog
 	bind:open={generateOpen}

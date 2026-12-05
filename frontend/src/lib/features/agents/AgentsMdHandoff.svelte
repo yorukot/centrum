@@ -16,9 +16,18 @@
 	interface Props {
 		agentName: string;
 		created: AgentTokenCreated;
+		/** Under the copy button: where to paste it. */
+		hint?: string;
+		/** On the preview: why to keep it private. */
+		warning?: string;
 	}
 
-	let { agentName, created }: Props = $props();
+	let {
+		agentName,
+		created,
+		hint = 'Paste this into your agent (Codex, Claude Code or OpenCode), followed by your prompt.',
+		warning = "Contains this agent's token. Keep it private; you can copy it again from the agent's page."
+	}: Props = $props();
 
 	let copied = $state(false);
 	let manual = $state(false);
@@ -54,9 +63,7 @@
 		>
 			{copied ? 'Copied AGENTS.md' : 'Copy AGENTS.md'}
 		</Button>
-		<p class="text-center text-xs text-muted">
-			Paste this into your agent (Codex, Claude Code or OpenCode), followed by your prompt.
-		</p>
+		<p class="text-center text-xs text-muted">{hint}</p>
 	</div>
 
 	<DefaultPromptNote prompt={created.default_prompt} />
@@ -66,7 +73,7 @@
 		bind:expanded
 		content={created.agents_md}
 		{manual}
-		warning="Contains this agent's token. Keep it private; you can copy it again from the agent's page."
+		{warning}
 	/>
 
 	<div class="-mt-1 flex items-center gap-1">

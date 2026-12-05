@@ -8,6 +8,7 @@
 	import { toast } from '$lib/components/ui/toast';
 	import type { Agent } from './agents';
 	import HarnessChips from './HarnessChips.svelte';
+	import ModelInput from './ModelInput.svelte';
 
 	/**
 	 * Edit an agent identity: PATCH /agents/{agentId}. 409 name-taken and 422 errors show
@@ -102,14 +103,7 @@
 				/>
 			</Field>
 			<Field label="Model" for="agent-model" optional error={fieldErrors.model}>
-				<Input
-					id="agent-model"
-					bind:value={model}
-					placeholder="claude-opus-4"
-					maxlength={100}
-					autocomplete="off"
-					invalid={!!fieldErrors.model}
-				/>
+				<ModelInput id="agent-model" bind:value={model} invalid={!!fieldErrors.model} />
 			</Field>
 		</div>
 		<HarnessChips bind:value={harness} class="-mt-2" />

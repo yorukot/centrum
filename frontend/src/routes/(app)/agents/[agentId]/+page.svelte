@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { untrack } from 'svelte';
 	import {
 		Archive,
 		ArchiveRestore,
@@ -11,14 +12,17 @@
 		FileText,
 		Flag,
 		KeyRound,
+		MessageSquareText,
+		Network,
 		Pencil,
 		Plus,
 		RefreshCw,
 		ShieldAlert
 	} from '@lucide/svelte';
-	import { api, unwrap, notifyError, type Schema } from '$lib/api';
+	import { api, realtime, unwrap, notifyError, type Schema } from '$lib/api';
 	import ChallengeStatusIcon from '$lib/components/domain/ChallengeStatusIcon.svelte';
 	import FreshnessIndicator from '$lib/components/domain/FreshnessIndicator.svelte';
+	import HealthBadge from '$lib/components/domain/HealthBadge.svelte';
 	import ReportedStatusBadge from '$lib/components/domain/ReportedStatusBadge.svelte';
 	import Page from '$lib/components/shell/Page.svelte';
 	import Avatar from '$lib/components/ui/Avatar.svelte';
@@ -35,11 +39,14 @@
 	import SkeletonList from '$lib/components/ui/SkeletonList.svelte';
 	import { toast } from '$lib/components/ui/toast';
 	import LoadError from '$lib/features/common/LoadError.svelte';
+	import AddWorkersDialog from '$lib/features/agents/AddWorkersDialog.svelte';
 	import AgentFormDialog from '$lib/features/agents/AgentFormDialog.svelte';
 	import AgentsMdBlock from '$lib/features/agents/AgentsMdBlock.svelte';
 	import DefaultPromptNote from '$lib/features/agents/DefaultPromptNote.svelte';
 	import CreateTokenDialog from '$lib/features/agents/CreateTokenDialog.svelte';
 	import RotateTokenDialog from '$lib/features/agents/RotateTokenDialog.svelte';
+	import SupervisorThread from '$lib/features/agents/SupervisorThread.svelte';
+	import SupervisorWorkers from '$lib/features/agents/SupervisorWorkers.svelte';
 	import TokenCreatedDialog from '$lib/features/agents/TokenCreatedDialog.svelte';
 	import TokenRow from '$lib/features/agents/TokenRow.svelte';
 	import { copyFullAgentsMd, generateAgentsMd } from '$lib/features/agents/bulk';
@@ -52,9 +59,16 @@
 		type AgentToken,
 		type AgentTokenCreated
 	} from '$lib/features/agents/agents';
+	import {
+		fleetSummary,
+		isSupervisor,
+		listSupervisorWorkers,
+		type SupervisorMessage
+	} from '$lib/features/agents/supervisors';
 	import { useCommands } from '$lib/keyboard/commands.svelte';
 	import { useListNavigation } from '$lib/keyboard/list-navigation.svelte';
-	import { copyText, formatAbsolute, formatDuration, userAvatarUrl } from '$lib/utils';
+	import { useShortcut } from '$lib/keyboard/shortcuts.svelte';
+	import { copyText, debounce, formatAbsolute, formatDuration, userAvatarUrl } from '$lib/utils';
 	import { Resource } from '$lib/utils/resource.svelte';
 
 	type Participation = Schema<'AgentParticipation'>;
@@ -81,6 +95,15 @@
 	const agentsMd = new Resource(() =>
 		unwrap(api.GET('/agents/{agentId}/agents-md', { params: { path: { agentId } } }))
 	);
+	/** A supervisor's active workers. */
+	const workers = new Resource(() => listSupervisorWorkers(agentId));
+	/** A supervised worker's supervisor (its name, and whether it is archived). */
+	const supervisorOf = new Resource(() => {
+		const id = agent.data?.supervisor_id;
+		return id
+			? unwrap(api.GET('/agents/{agentId}', { params: { path: { agentId: id } } }))
+			: Promise.resolve(null);
+	});
 
 	// The GET returns the full file with the token when it can (`includes_credentials`), else
 	// the template without credentials. Missing on an older server: treat as false.
@@ -96,6 +119,8 @@
 		if (own) void agentsMd.reload({ silent: true });
 	}
 	const archived = $derived(!!current?.archived_at);
+	const supervisor = $derived(!!current && isSupervisor(current));
+	const kindLabel = $derived(supervisor ? 'supervisor' : 'agent');
 
 	// Reload everything when the route changes; manager-only data once we know the rights.
 	$effect(() => {
@@ -104,9 +129,83 @@
 		participations.clear();
 		tokens.clear();
 		agentsMd.clear();
+		workers.clear();
+		supervisorOf.clear();
 		void agent.reload();
 		void participations.reload();
 	});
+
+	// Kind-specific data once the agent is known: a supervisor's workers, a worker's supervisor.
+	let kindDataFor = '';
+	$effect(() => {
+		if (!current || kindDataFor === current.id) return;
+		kindDataFor = current.id;
+		untrack(() => {
+			if (isSupervisor(current)) void workers.reload();
+			else if (current.supervisor_id) void supervisorOf.reload();
+		});
+	});
+
+	// Live: health and fleet changes, moves, and the supervisor's reports.
+	const refreshWorkers = debounce(() => void workers.reload({ silent: true }), 400);
+	function agentUpdated(next: Agent) {
+		if (next.id === agentId) agent.set(next);
+		if (next.id === current?.supervisor_id) supervisorOf.set(next);
+		if (!supervisor || next.supervisor_id !== agentId) return;
+		const list = workers.data;
+		const known = list?.find((w) => w.id === next.id);
+		// Health or a rename: in place. A new or archived worker changes the set: reload.
+		if (list && known && !next.archived_at)
+			workers.set(list.map((w) => (w.id === next.id ? next : w)));
+		else refreshWorkers();
+	}
+	function reportPosted(message: SupervisorMessage) {
+		const self = agent.data;
+		if (!self?.fleet || message.supervisor_id !== self.id || message.sender_kind !== 'supervisor')
+			return;
+		agent.set({ ...self, fleet: { ...self.fleet, last_report_at: message.created_at } });
+	}
+	$effect(() => {
+		const offs = [
+			realtime.on('agent.updated', (e) => agentUpdated(e.data.agent)),
+			realtime.on('agent.assigned', (e) => {
+				if (e.data.agent_id === agentId) void agent.reload({ silent: true });
+				else if (supervisor && workers.data?.some((w) => w.id === e.data.agent_id))
+					refreshWorkers();
+			}),
+			realtime.on('supervisor.message.created', (e) => reportPosted(e.data.message)),
+			realtime.onReconnect(() => {
+				void agent.reload({ silent: true });
+				if (supervisor) refreshWorkers();
+			})
+		];
+		return () => {
+			offs.forEach((off) => off());
+			refreshWorkers.cancel();
+		};
+	});
+
+	/** Workers and windows, from the loaded workers (the agent's own count until then). */
+	const fleet = $derived.by(() => {
+		const list = workers.data;
+		if (!list) return null;
+		const perChallenge: Record<string, number> = {};
+		for (const w of list)
+			if (w.assignment)
+				perChallenge[w.assignment.challenge_id] =
+					(perChallenge[w.assignment.challenge_id] ?? 0) + 1;
+		return fleetSummary(Object.values(perChallenge));
+	});
+	const workerCount = $derived(workers.data?.length ?? current?.fleet?.worker_count ?? 0);
+
+	let addWorkersOpen = $state(false);
+	let threadInput = $state<HTMLTextAreaElement | null>(null);
+	const canInstruct = $derived(supervisor && own && !archived);
+	/** After adding, moving or archiving workers: the panel and the counts. */
+	function workersChanged() {
+		void workers.reload({ silent: true });
+		void agent.reload({ silent: true });
+	}
 
 	let managerDataFor = '';
 	$effect(() => {
@@ -306,8 +405,28 @@
 				run: downloadAgentsMd
 			},
 			{
+				id: 'supervisor.add-workers',
+				label: 'Add workers',
+				group,
+				icon: Bot,
+				keywords: ['new workers', 'fleet', 'launch'],
+				priority: 10,
+				when: () => supervisor && own && !archived,
+				run: () => (addWorkersOpen = true)
+			},
+			{
+				id: 'supervisor.instruct',
+				label: `Give ${current.name} an instruction`,
+				group,
+				icon: MessageSquareText,
+				keywords: ['message', 'thread', 'tell', 'instruction'],
+				priority: 10,
+				when: () => canInstruct,
+				run: () => threadInput?.focus()
+			},
+			{
 				id: 'agent.edit',
-				label: 'Edit agent',
+				label: `Edit ${kindLabel}`,
 				group,
 				icon: Pencil,
 				keywords: ['rename', 'harness', 'model'],
@@ -317,7 +436,7 @@
 			},
 			{
 				id: 'agent.archive',
-				label: archived ? 'Restore agent' : 'Archive agent',
+				label: archived ? `Restore ${kindLabel}` : `Archive ${kindLabel}`,
 				group,
 				icon: archived ? ArchiveRestore : Archive,
 				keywords: ['delete', 'disable', 'revoke'],
@@ -326,6 +445,15 @@
 				run: () => (archived ? setArchived(false) : (archiveOpen = true))
 			}
 		];
+	});
+
+	useShortcut({
+		id: 'supervisor:instruct',
+		keys: 'c',
+		description: 'Write an instruction',
+		group: 'Supervisor',
+		when: () => canInstruct,
+		handler: () => threadInput?.focus()
 	});
 </script>
 
@@ -338,12 +466,22 @@
 >
 	{#snippet actions()}
 		{#if current && manageable}
+			{#if supervisor && own && !archived}
+				<Button
+					size="sm"
+					icon={Bot}
+					tooltip="Create more workers for {current.name} to launch"
+					onclick={() => (addWorkersOpen = true)}
+				>
+					Add workers
+				</Button>
+			{/if}
 			{#if !archived && own}
 				<Button
 					size="sm"
 					variant="ghost"
 					icon={Copy}
-					tooltip="Copy the full AGENTS.md with this agent's token"
+					tooltip="Copy the full AGENTS.md with this {kindLabel}'s token"
 					onclick={() => void copyAgentsMd()}
 				>
 					Copy AGENTS.md
@@ -372,7 +510,7 @@
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content align="end" class="w-56">
 					<DropdownMenu.Item icon={Pencil} onSelect={() => (editOpen = true)}>
-						Edit agent
+						Edit {kindLabel}
 					</DropdownMenu.Item>
 					{#if own}
 						{#if !archived}
@@ -393,7 +531,7 @@
 					<DropdownMenu.Separator />
 					{#if archived}
 						<DropdownMenu.Item icon={ArchiveRestore} onSelect={() => void setArchived(false)}>
-							Restore agent
+							Restore {kindLabel}
 						</DropdownMenu.Item>
 					{:else}
 						<DropdownMenu.Item
@@ -401,7 +539,7 @@
 							icon={Archive}
 							onSelect={() => (archiveOpen = true)}
 						>
-							Archive agent…
+							Archive {kindLabel}…
 						</DropdownMenu.Item>
 					{/if}
 				</DropdownMenu.Content>
@@ -451,42 +589,107 @@
 						{/if}
 					</PropertyRow>
 				</PropertyGroup>
-				<PropertyGroup title="Activity">
-					<PropertyRow label="Assigned to">
-						{#if current.assignment}
-							<a
-								href="/challenges/{current.assignment.challenge_id}"
-								class="flex min-w-0 items-center gap-1.5 hover:underline"
-								title="{current.assignment.challenge_name} · {current.assignment.competition_name}"
-							>
-								<Flag class="size-3.5 shrink-0 text-faint" />
-								<span class="truncate">{current.assignment.challenge_name}</span>
-							</a>
-						{:else}
-							<span class="text-faint">Not assigned</span>
-						{/if}
-					</PropertyRow>
-					<PropertyRow label="Challenges">
-						<span class="tabular">{current.current_participation_count}</span>
-						<span class="text-faint">current</span>
-					</PropertyRow>
-					<PropertyRow label="Tokens">
-						<span class="tabular">{current.active_token_count}</span>
-						<span class="text-faint">active</span>
-					</PropertyRow>
-					<PropertyRow label="Created">
-						<RelativeTime date={current.created_at} format="long" />
-					</PropertyRow>
-					{#if current.archived_at}
-						<PropertyRow label="Archived">
-							<RelativeTime date={current.archived_at} format="long" />
+				{#if supervisor}
+					<PropertyGroup title="Fleet">
+						<PropertyRow label="Workers">
+							<span class="tabular">{workerCount}</span>
+							<span class="text-faint">active</span>
 						</PropertyRow>
-					{/if}
-				</PropertyGroup>
-				<p class="text-2xs leading-4 text-faint">
-					Freshness comes from the agent's API requests. Centrum does not run or monitor agents, so
-					a stale agent may still be working without contacting it.
-				</p>
+						{#if fleet}
+							<PropertyRow label="Windows">
+								<span class="tabular">{fleet.windows}</span>
+								<span class="text-faint">in tmux</span>
+							</PropertyRow>
+						{/if}
+						<PropertyRow label="Last report">
+							{#if current.fleet?.last_report_at}
+								<RelativeTime date={current.fleet.last_report_at} format="long" />
+							{:else}
+								<span class="text-faint">None yet</span>
+							{/if}
+						</PropertyRow>
+						<PropertyRow label="Tokens">
+							<span class="tabular">{current.active_token_count}</span>
+							<span class="text-faint">active</span>
+						</PropertyRow>
+						<PropertyRow label="Created">
+							<RelativeTime date={current.created_at} format="long" />
+						</PropertyRow>
+						{#if current.archived_at}
+							<PropertyRow label="Archived">
+								<RelativeTime date={current.archived_at} format="long" />
+							</PropertyRow>
+						{/if}
+					</PropertyGroup>
+					<p class="text-2xs leading-4 text-faint">
+						Freshness comes from the supervisor's API requests. Worker health is what the supervisor
+						reports from its tmux panes: Centrum runs nothing and sees no process.
+					</p>
+				{:else}
+					<PropertyGroup title="Activity">
+						{#if current.supervisor_id}
+							{@const boss = supervisorOf.data}
+							<PropertyRow label="Supervisor">
+								{#if boss}
+									<a
+										href="/agents/{boss.id}"
+										class="flex min-w-0 items-center gap-1.5 hover:underline"
+									>
+										<Network class="size-3.5 shrink-0 text-faint" />
+										<span class="truncate">{boss.name}</span>
+									</a>
+								{:else}
+									<span class="text-faint">—</span>
+								{/if}
+							</PropertyRow>
+							{#if !archived}
+								<PropertyRow label="Health">
+									<HealthBadge
+										health={current.health}
+										unsupervised={!!boss?.archived_at}
+										supervisorName={boss?.name}
+										showEmpty
+									/>
+								</PropertyRow>
+							{/if}
+						{/if}
+						<PropertyRow label="Assigned to">
+							{#if current.assignment}
+								<a
+									href="/challenges/{current.assignment.challenge_id}"
+									class="flex min-w-0 items-center gap-1.5 hover:underline"
+									title="{current.assignment.challenge_name} · {current.assignment
+										.competition_name}"
+								>
+									<Flag class="size-3.5 shrink-0 text-faint" />
+									<span class="truncate">{current.assignment.challenge_name}</span>
+								</a>
+							{:else}
+								<span class="text-faint">Not assigned</span>
+							{/if}
+						</PropertyRow>
+						<PropertyRow label="Challenges">
+							<span class="tabular">{current.current_participation_count}</span>
+							<span class="text-faint">current</span>
+						</PropertyRow>
+						<PropertyRow label="Tokens">
+							<span class="tabular">{current.active_token_count}</span>
+							<span class="text-faint">active</span>
+						</PropertyRow>
+						<PropertyRow label="Created">
+							<RelativeTime date={current.created_at} format="long" />
+						</PropertyRow>
+						{#if current.archived_at}
+							<PropertyRow label="Archived">
+								<RelativeTime date={current.archived_at} format="long" />
+							</PropertyRow>
+						{/if}
+					</PropertyGroup>
+					<p class="text-2xs leading-4 text-faint">
+						Freshness comes from the agent's API requests. Centrum does not run or monitor agents,
+						so a stale agent may still be working without contacting it.
+					</p>
+				{/if}
 			</div>
 		{/if}
 	{/snippet}
@@ -516,7 +719,12 @@
 						{#if archived}<Badge icon={Archive}>Archived</Badge>{/if}
 					</div>
 					<p class="text-sm text-muted">
-						Agent identity owned by {current.owner.display_name}
+						{#if supervisor}
+							Supervisor owned by {current.owner.display_name}: it launches and watches workers on
+							their machine
+						{:else}
+							Agent identity owned by {current.owner.display_name}
+						{/if}
 					</p>
 					{#if current.description}
 						<p class="mt-1.5 text-sm text-fg">{current.description}</p>
@@ -530,84 +738,131 @@
 				>
 					<Archive class="mt-px size-4 shrink-0 text-faint" />
 					<p>
-						This agent is archived: its tokens were revoked and its participations ended. Its
-						messages and history are kept.
+						{#if supervisor}
+							This supervisor is archived: its tokens were revoked. Its workers keep their tokens
+							and assignments, but no one reports their health now.
+						{:else}
+							This agent is archived: its tokens were revoked and its participations ended. Its
+							messages and history are kept.
+						{/if}
 						{#if own}Restore it and create a new token to reconnect it.{/if}
 					</p>
 				</div>
 			{/if}
 
-			<!-- Participations -->
-			<section class="flex flex-col gap-2">
-				<div class="flex h-7 items-center gap-2">
-					<Flag class="size-4 text-faint" />
-					<h2 class="text-sm font-medium text-fg">Challenges</h2>
-					{#if participations.data}
-						<span class="tabular text-xs text-faint">{currentParticipations.length} current</span>
-					{/if}
-				</div>
-				<div class="overflow-hidden rounded-lg border border-border">
-					{#if participations.loading && !participations.data}
-						<SkeletonList rows={3} />
-					{:else if participations.error && !participations.data}
-						<LoadError
-							error={participations.error}
-							what="participations"
-							size="sm"
-							onRetry={() => void participations.reload()}
-						/>
-					{:else if orderedParticipations.length === 0}
-						<EmptyState
-							size="sm"
-							icon={Flag}
-							title="Not participating in any challenge"
-							description={current.assignment
-								? `It joins ${current.assignment.challenge_name} at its first check-in.`
-								: 'Assign it to a challenge; it joins at its first check-in.'}
-						/>
-					{:else}
-						<div class="divide-y divide-border">
-							{#each orderedParticipations as p (p.participant.id)}
-								{@const left = !!p.participant.left_at}
-								<ListRow {...nav.rowProps(p)} href={participationHref(p)}>
-									<ChallengeStatusIcon
-										status={p.challenge.status}
-										official={p.challenge.official_status}
-										tooltip
-									/>
-									<span class="flex min-w-0 shrink-0 items-baseline gap-1.5">
-										<span class="truncate font-medium {left ? 'text-muted' : 'text-fg'}">
-											{p.challenge.name}
+			{#if supervisor}
+				<!-- Workers, one group per challenge (its tmux windows) -->
+				<section class="flex flex-col gap-2">
+					<div class="flex h-7 items-center gap-2">
+						<Bot class="size-4 text-faint" />
+						<h2 class="text-sm font-medium text-fg">Workers</h2>
+						{#if fleet}
+							<span class="tabular text-xs text-faint">{fleet.text}</span>
+						{/if}
+						<span class="flex-1"></span>
+						{#if own && !archived}
+							<Button variant="ghost" size="xs" icon={Plus} onclick={() => (addWorkersOpen = true)}>
+								Add workers
+							</Button>
+						{/if}
+					</div>
+					<SupervisorWorkers
+						supervisor={current}
+						workers={workers.data}
+						loading={workers.loading}
+						error={workers.error}
+						onRetry={() => void workers.reload()}
+						onChanged={workersChanged}
+						onAddWorkers={own && !archived ? () => (addWorkersOpen = true) : undefined}
+					/>
+				</section>
+
+				<!-- The thread: reports and instructions -->
+				<section class="flex flex-col gap-2">
+					<div class="flex h-7 items-center gap-2">
+						<MessageSquareText class="size-4 text-faint" />
+						<h2 class="text-sm font-medium text-fg">Thread</h2>
+						<span class="text-xs text-faint">reports and instructions</span>
+					</div>
+					<SupervisorThread
+						supervisor={current}
+						canPost={canInstruct}
+						bind:textarea={threadInput}
+					/>
+				</section>
+			{:else}
+				<!-- Participations -->
+				<section class="flex flex-col gap-2">
+					<div class="flex h-7 items-center gap-2">
+						<Flag class="size-4 text-faint" />
+						<h2 class="text-sm font-medium text-fg">Challenges</h2>
+						{#if participations.data}
+							<span class="tabular text-xs text-faint">{currentParticipations.length} current</span>
+						{/if}
+					</div>
+					<div class="overflow-hidden rounded-lg border border-border">
+						{#if participations.loading && !participations.data}
+							<SkeletonList rows={3} />
+						{:else if participations.error && !participations.data}
+							<LoadError
+								error={participations.error}
+								what="participations"
+								size="sm"
+								onRetry={() => void participations.reload()}
+							/>
+						{:else if orderedParticipations.length === 0}
+							<EmptyState
+								size="sm"
+								icon={Flag}
+								title="Not participating in any challenge"
+								description={current.assignment
+									? `It joins ${current.assignment.challenge_name} at its first check-in.`
+									: 'Assign it to a challenge; it joins at its first check-in.'}
+							/>
+						{:else}
+							<div class="divide-y divide-border">
+								{#each orderedParticipations as p (p.participant.id)}
+									{@const left = !!p.participant.left_at}
+									<ListRow {...nav.rowProps(p)} href={participationHref(p)}>
+										<ChallengeStatusIcon
+											status={p.challenge.status}
+											official={p.challenge.official_status}
+											tooltip
+										/>
+										<span class="flex min-w-0 shrink-0 items-baseline gap-1.5">
+											<span class="truncate font-medium {left ? 'text-muted' : 'text-fg'}">
+												{p.challenge.name}
+											</span>
+											<span class="hidden truncate text-xs text-faint sm:inline">
+												{p.competition.name}
+											</span>
 										</span>
-										<span class="hidden truncate text-xs text-faint sm:inline">
-											{p.competition.name}
+										<span class="min-w-0 flex-1 truncate text-xs text-muted">
+											{p.participant.objective ?? ''}
 										</span>
-									</span>
-									<span class="min-w-0 flex-1 truncate text-xs text-muted">
-										{p.participant.objective ?? ''}
-									</span>
-									{#if left}
-										<Badge>
-											Left <RelativeTime date={p.participant.left_at} tooltip={false} />
-										</Badge>
-									{:else}
-										<ReportedStatusBadge status={p.participant.status} />
-									{/if}
-									<span class="hidden w-28 justify-end text-xs text-faint md:flex">
 										{#if left}
-											{formatDuration(p.participant.joined_at, p.participant.left_at)} total
-										{:else if p.participant.last_activity_at}
-											<RelativeTime date={p.participant.last_activity_at} prefix="active" />
+											<Badge>
+												Left <RelativeTime date={p.participant.left_at} tooltip={false} />
+											</Badge>
 										{:else}
-											<RelativeTime date={p.participant.joined_at} prefix="joined" />
+											<ReportedStatusBadge status={p.participant.status} />
 										{/if}
-									</span>
-								</ListRow>
-							{/each}
-						</div>
-					{/if}
-				</div>
-			</section>
+										<span class="hidden w-28 justify-end text-xs text-faint md:flex">
+											{#if left}
+												{formatDuration(p.participant.joined_at, p.participant.left_at)} total
+											{:else if p.participant.last_activity_at}
+												<RelativeTime date={p.participant.last_activity_at} prefix="active" />
+											{:else}
+												<RelativeTime date={p.participant.joined_at} prefix="joined" />
+											{/if}
+										</span>
+									</ListRow>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				</section>
+			{/if}
 
 			<!-- Tokens -->
 			<section class="flex flex-col gap-2">
@@ -712,7 +967,9 @@
 					{#if withCredentials}
 						<p class="-mt-1 flex items-center gap-1.5 text-xs text-muted">
 							<ShieldAlert class="size-3.5 shrink-0 text-warning" />
-							Contains this agent's token. Keep it private, like a password.
+							{supervisor
+								? "Contains this supervisor's token, which can get every worker's token. Keep it private, like a password."
+								: "Contains this agent's token. Keep it private, like a password."}
 						</p>
 					{:else if agentsMd.data}
 						<div
@@ -785,9 +1042,19 @@
 />
 <ConfirmDialog
 	bind:open={archiveOpen}
-	title="Archive {current?.name ?? 'agent'}?"
-	description="Archiving revokes all of its tokens immediately and marks its active participations as left. Its messages and history stay in the challenges. You can restore it later, but tokens stay revoked."
-	confirmLabel="Archive agent"
+	title="Archive {current?.name ?? kindLabel}?"
+	description={supervisor
+		? 'Archiving revokes all of its tokens immediately. Its workers keep their tokens and assignments, but no one reports their health or reads your instructions. You can restore it later, but tokens stay revoked.'
+		: 'Archiving revokes all of its tokens immediately and marks its active participations as left. Its messages and history stay in the challenges. You can restore it later, but tokens stay revoked.'}
+	confirmLabel="Archive {kindLabel}"
 	variant="danger"
 	onConfirm={() => setArchived(true)}
 />
+{#if current && supervisor}
+	<AddWorkersDialog
+		bind:open={addWorkersOpen}
+		supervisor={current}
+		workers={workers.data ?? []}
+		onAdded={workersChanged}
+	/>
+{/if}

@@ -4,6 +4,7 @@
 		Archive,
 		Flag,
 		ListFilter,
+		Network,
 		Search,
 		SlidersHorizontal,
 		Terminal,
@@ -47,6 +48,8 @@
 			challenges: ComboboxOption[];
 			competitions: ComboboxOption[];
 			harnesses: ComboboxOption[];
+			/** Empty when no listed agent has a supervisor. */
+			supervisors: ComboboxOption[];
 		};
 		showArchived: boolean;
 		onShowArchivedChange: (value: boolean) => void;
@@ -172,6 +175,9 @@
 		{#if options.competitions.length}
 			{@render filterSub('competitions', 'Competition', Trophy, options.competitions)}
 		{/if}
+		{#if options.supervisors.length}
+			{@render filterSub('supervisors', 'Supervisor', Network, options.supervisors)}
+		{/if}
 		{@render filterSub('harnesses', 'Harness', Terminal, options.harnesses)}
 		<DropdownMenu.Sub>
 			<DropdownMenu.SubTrigger icon={Activity}>Status</DropdownMenu.SubTrigger>
@@ -241,6 +247,24 @@
 					value={summary(f.competitions, options.competitions, 'competitions')}
 					valueProps={props}
 					onRemove={() => display.setFilters({ competitions: [] })}
+				/>
+			{/snippet}
+		</MultiSelect>
+	{/if}
+	{#if f.supervisors.length}
+		<MultiSelect
+			options={options.supervisors}
+			value={f.supervisors}
+			onValueChange={(v) => display.setFilters({ supervisors: v })}
+		>
+			{#snippet trigger({ props })}
+				<FilterChip
+					field="Supervisor"
+					icon={Network}
+					operator={f.supervisors.length > 1 ? 'is any of' : 'is'}
+					value={summary(f.supervisors, options.supervisors, 'supervisors')}
+					valueProps={props}
+					onRemove={() => display.setFilters({ supervisors: [] })}
 				/>
 			{/snippet}
 		</MultiSelect>

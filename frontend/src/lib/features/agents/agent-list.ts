@@ -7,14 +7,15 @@ import type { Agent } from './agents';
  * paginated). Display options persist in localStorage like the other list settings.
  */
 
-export type AgentGrouping = 'challenge' | 'competition' | 'harness' | 'status' | 'none';
+export type AgentGrouping =
+	'challenge' | 'competition' | 'supervisor' | 'harness' | 'status' | 'none';
 export type AgentOrdering = 'last-seen' | 'name' | 'created' | 'challenge';
 /** The API's freshness, or `archived` for archived agents (shown with "Show archived"). */
 export type AgentStatus = 'recent' | 'stale' | 'unknown' | 'archived';
 /** Whose agents the list shows: the current user's (default) or everyone's. */
 export type AgentOwnerScope = 'mine' | 'everyone';
 
-/** Filter value for "Not assigned" (challenge) and "Not set" (harness). */
+/** Filter value for "Not assigned" (challenge), "Not set" (harness) and "No supervisor". */
 export const NONE = '__none__';
 
 export interface AgentFilters {
@@ -24,19 +25,30 @@ export interface AgentFilters {
 	/** Harness names, or NONE for agents without one. */
 	harnesses: string[];
 	statuses: AgentStatus[];
+	/** Supervisor IDs, or NONE for agents without a supervisor. */
+	supervisors: string[];
 }
 
 export const EMPTY_FILTERS: AgentFilters = {
 	challenges: [],
 	competitions: [],
 	harnesses: [],
-	statuses: []
+	statuses: [],
+	supervisors: []
 };
 
-export const GROUPINGS: AgentGrouping[] = ['challenge', 'competition', 'harness', 'status', 'none'];
+export const GROUPINGS: AgentGrouping[] = [
+	'challenge',
+	'competition',
+	'supervisor',
+	'harness',
+	'status',
+	'none'
+];
 export const GROUPING_LABEL: Record<AgentGrouping, string> = {
 	challenge: 'Challenge',
 	competition: 'Competition',
+	supervisor: 'Supervisor',
 	harness: 'Harness',
 	status: 'Status',
 	none: 'No grouping'
@@ -61,6 +73,9 @@ export const STATUS_LABEL: Record<AgentStatus, string> = {
 
 export const NOT_ASSIGNED = 'Not assigned';
 export const NO_HARNESS = 'No harness';
+export const NO_SUPERVISOR = 'No supervisor';
+/** A supervisor that is not listed: archived, with "Show archived" off. */
+export const ARCHIVED_SUPERVISOR = 'Archived supervisor';
 
 export function agentStatus(agent: Agent): AgentStatus {
 	return agent.archived_at ? 'archived' : agent.freshness;
@@ -164,7 +179,11 @@ export interface AgentGroup {
 	/** Challenge groups: the challenge's competition. */
 	competitionName?: string;
 	status?: AgentStatus;
-	/** The "Not assigned" / "No harness" group. */
+	/** Supervisor groups: the supervisor (the header links to it). */
+	supervisorId?: string;
+	/** Supervisor groups: the supervisor is archived, so its workers are unsupervised. */
+	archived?: boolean;
+	/** The "Not assigned" / "No harness" / "No supervisor" group. */
 	none?: boolean;
 	agents: Agent[];
 }
@@ -180,6 +199,8 @@ export interface BuildOptions {
 	competitionRank: (competitionId: string) => number;
 	/** Only agents of this owner (the "Mine" scope); null shows everyone's. */
 	ownerId?: string | null;
+	/** Listed supervisors by ID: names for the "Supervisor" grouping and search. */
+	supervisors?: ReadonlyMap<string, Agent>;
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -221,6 +242,7 @@ function matches(agent: Agent, f: AgentFilters): boolean {
 		return false;
 	if (f.harnesses.length && !f.harnesses.includes(agent.harness || NONE)) return false;
 	if (f.statuses.length && !f.statuses.includes(agentStatus(agent))) return false;
+	if (f.supervisors.length && !f.supervisors.includes(agent.supervisor_id ?? NONE)) return false;
 	return true;
 }
 
@@ -252,6 +274,26 @@ function groupOf(agent: Agent, o: BuildOptions): Keyed {
 						rank: o.competitionRank(a.competition_id)
 					}
 				: { group: { key: 'competition:none', label: NOT_ASSIGNED, none: true }, rank: Infinity };
+		case 'supervisor': {
+			const id = agent.supervisor_id;
+			if (!id)
+				return {
+					group: { key: 'supervisor:none', label: NO_SUPERVISOR, none: true },
+					rank: Infinity
+				};
+			const supervisor = o.supervisors?.get(id);
+			const archived = !supervisor || !!supervisor.archived_at;
+			return {
+				group: {
+					key: `supervisor:${id}`,
+					label: supervisor?.name ?? ARCHIVED_SUPERVISOR,
+					supervisorId: id,
+					archived
+				},
+				// Archived supervisors' workers after the active ones.
+				rank: archived ? 1 : 0
+			};
+		}
 		case 'harness':
 			return agent.harness
 				? { group: { key: `harness:${agent.harness}`, label: agent.harness }, rank: 0 }
@@ -264,7 +306,7 @@ function groupOf(agent: Agent, o: BuildOptions): Keyed {
 			};
 		}
 		default:
-			return { group: { key: 'all', label: 'All agents' }, rank: 0 };
+			return { group: { key: 'all', label: 'Agents' }, rank: 0 };
 	}
 }
 
@@ -286,6 +328,7 @@ export function buildAgentList(
 			agent.model ?? '',
 			a?.challenge_name ?? '',
 			a?.competition_name ?? '',
+			(agent.supervisor_id && o.supervisors?.get(agent.supervisor_id)?.name) || '',
 			o.searchText?.(agent) ?? ''
 		]
 			.join(' ')
@@ -315,15 +358,35 @@ export function buildAgentList(
 	};
 }
 
-/** Filter choices from the listed agents (values that occur), plus "Not assigned" / "No harness". */
+/**
+ * Filter choices from the listed agents (values that occur), plus "Not assigned",
+ * "No harness" and "No supervisor". Supervisors are offered only when some agent has one.
+ */
 export function filterOptions(
 	agents: readonly Agent[],
-	competitionRank: (competitionId: string) => number
-): { challenges: ComboboxOption[]; competitions: ComboboxOption[]; harnesses: ComboboxOption[] } {
+	competitionRank: (competitionId: string) => number,
+	supervisorsById: ReadonlyMap<string, Agent> = new Map()
+): {
+	challenges: ComboboxOption[];
+	competitions: ComboboxOption[];
+	harnesses: ComboboxOption[];
+	supervisors: ComboboxOption[];
+} {
 	const challenges = new Map<string, ComboboxOption & { rank: number }>();
 	const competitions = new Map<string, ComboboxOption & { rank: number }>();
 	const harnesses = new Set<string>();
+	const supervisors = new Map<string, ComboboxOption & { rank: number }>();
 	for (const agent of agents) {
+		if (agent.supervisor_id) {
+			const supervisor = supervisorsById.get(agent.supervisor_id);
+			const archived = !supervisor || !!supervisor.archived_at;
+			supervisors.set(agent.supervisor_id, {
+				value: agent.supervisor_id,
+				label: supervisor?.name ?? ARCHIVED_SUPERVISOR,
+				group: archived ? 'Archived' : undefined,
+				rank: archived ? 1 : 0
+			});
+		}
 		const a = agent.assignment;
 		if (a) {
 			const rank = competitionRank(a.competition_id);
@@ -356,6 +419,12 @@ export function filterOptions(
 		harnesses: [
 			...[...harnesses].sort(collator.compare).map((h) => ({ value: h, label: h })),
 			{ value: NONE, label: NO_HARNESS }
-		]
+		],
+		supervisors: supervisors.size
+			? [
+					...[...supervisors.values()].sort(byRank).map(strip),
+					{ value: NONE, label: NO_SUPERVISOR }
+				]
+			: []
 	};
 }
