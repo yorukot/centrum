@@ -38,6 +38,8 @@ The sidebar, the palette and the breadcrumbs use the same icon for each place.
 | `ListTodo`          | All challenges                                     |
 | `CircleAlert`       | Needs attention; in red, an error                  |
 | `Bot`               | Agents, and an agent                               |
+| `Network`           | Supervisors, and a supervisor                      |
+| `AppWindow`         | A tmux window of a supervisor's workers            |
 | `Users`             | Members                                            |
 | `NotebookText`      | Prompts                                            |
 | `Settings`          | Settings                                           |

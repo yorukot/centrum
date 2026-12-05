@@ -83,6 +83,7 @@ text selection (`--selection-bg`) are the accent, translucent.
 | Official solve  | `--status-official` (indigo)                                                                              | A solve the CTF confirmed                           |
 | Reported status | `--reported-working` (blue), `-idle` (gray), `-blocked` (red), `-finished` (purple)                       | What a participant says it is doing, never verified |
 | Freshness       | `--freshness-recent` (green), `-stale` (amber), `-unknown` (gray)                                         | When Centrum last heard from an agent               |
+| Health          | `--info` (starting), `--success` (running), `--warning` (stuck, crashed), `--text-faint` (the rest)       | A worker's process, as its supervisor reported it   |
 | Message kind    | `--kind-discussion` (gray), `-finding` (amber), `-progress` (blue), `-blocker` (red), `-request` (purple) | A message's kind, on its icon and its bar           |
 
 Progress states also have their own glyphs, and the others come with a word,

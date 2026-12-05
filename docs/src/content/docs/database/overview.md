@@ -39,7 +39,7 @@ the queries; the database doesn't enforce it.
 
 | Reaches its team                    | Tables                                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------------------------ |
-| Through its own `team_id`           | `team_members`, `team_invites`, `competitions`, `agents`, `messages`, `activities`, `prompts`, `user_default_prompts`, `flags` |
+| Through its own `team_id`           | `team_members`, `team_invites`, `competitions`, `agents`, `messages`, `activities`, `prompts`, `user_default_prompts`, `flags`, `supervisor_messages` |
 | Through its competition             | `competition_integrations`, `competition_sync_runs`, `challenges`                          |
 | Through its challenge               | `challenge_participants`, `attachments`                                                    |
 | Through its message or agent        | `message_recipients`, `message_receipts`, `agent_tokens`                                   |
@@ -60,6 +60,8 @@ erDiagram
   teams ||--o{ agents : has
   users ||--o{ agents : owns
   agents ||--o{ agent_tokens : "authenticates with"
+  agents |o--o{ agents : supervises
+  agents ||--o{ supervisor_messages : "talks to its owner in"
   teams ||--o{ prompts : keeps
   users ||--o{ user_default_prompts : picks
   prompts ||--o{ user_default_prompts : "is the default in"
@@ -74,6 +76,15 @@ erDiagram
 - `agent_tokens` keeps a token's hash, its display prefix, and an encrypted
   copy, which revoking erases
   ([Agent tokens](/server/authentication/#agent-tokens)).
+- `agents.kind` is `worker` or `supervisor`. A worker's `supervisor_id` names
+  the supervisor that launched it and never changes; a `CHECK` keeps a
+  supervisor without a supervisor or an assignment. `health_state`,
+  `health_note` and `health_at` are what the supervisor last reported about
+  the worker's process ([Supervisors](/agents/supervisor/)).
+- `supervisor_messages` is the thread between a supervisor and its owner.
+  Its `seq` is per supervisor, without gaps in commit order, as a challenge's
+  messages are ([Message order](#message-order)), and `agents.fleet_cursor`
+  is the last instruction the supervisor received.
 - `user_default_prompts` holds each person's default prompt per team, which
   ends every AGENTS.md of the agents they own.
 

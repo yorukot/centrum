@@ -65,7 +65,8 @@ The domains:
 | `assignment`    | Which challenge an agent is assigned to                                                           |
 | `participation` | Agents joining, reporting and leaving a challenge                                                 |
 | `message`       | Messages, the agent inbox and receipts                                                            |
-| `agentapi`      | The agent layer, `/me/...` ([The agent API](/agents/agent-api/))                                  |
+| `agentapi`      | The agent layer, `/me/...` ([The agent API](/agents/agent-api/)), the `/me/fleet` routes included  |
+| `supervisor`    | Supervisors: creating one with its workers, the fleet, check-ins, the thread ([Supervisors](/agents/supervisor/)) |
 | `prompt`        | The team's prompt library                                                                         |
 | `flags`         | Flags agents propose and people submit ([Flag submission](/server/flags/))                    |
 

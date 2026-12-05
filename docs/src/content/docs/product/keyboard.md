@@ -41,7 +41,8 @@ the palette, and most have a key. Tooltips and menus show an action's key, and
 
 ## Lists
 
-Challenges, agents, flags, competitions, prompts and members share these keys.
+Challenges, agents, flags, competitions, prompts, members and a supervisor's
+workers share these keys.
 
 | Key                             | Does                                |
 | ------------------------------- | ----------------------------------- |
@@ -53,7 +54,7 @@ Challenges, agents, flags, competitions, prompts and members share these keys.
 | <kbd>Shift</kbd> <kbd>x</kbd>   | Select a range                      |
 | <kbd>Esc</kbd>                  | Clear the selection, then the focus |
 
-Competitions and members can't be selected.
+Competitions, members and a supervisor's workers can't be selected.
 
 ## On a page
 
@@ -68,8 +69,10 @@ Competitions and members can't be selected.
 | Composer        | <kbd>⌘</kbd> <kbd>Enter</kbd> | Send                                           |
 | Composer        | <kbd>Esc</kbd>                | Cancel an empty reply and leave the field      |
 | Agents          | <kbd>c</kbd>                  | Create agents                                  |
+| Agents          | <kbd>Shift</kbd> <kbd>c</kbd> | Create a supervisor                            |
 | Agents          | <kbd>v</kbd>                  | Display options                                |
 | Agents          | <kbd>⌘</kbd> <kbd>A</kbd>     | Select every listed agent                      |
+| Supervisor      | <kbd>c</kbd>                  | Write an instruction (its owner)               |
 | Flags           | <kbd>s</kbd>                  | Submit the focused flag                        |
 | Flags           | <kbd>y</kbd>, <kbd>n</kbd>    | Mark the focused flag correct, incorrect       |
 | Flags           | <kbd>d</kbd>                  | Dismiss the focused or selected flags          |
@@ -87,10 +90,11 @@ On Flags, <kbd>Enter</kbd> shows a flag's details rather than opening a page.
 <kbd>⌘</kbd> <kbd>K</kbd> opens the palette. It lists the app's commands and
 those of the page you're on, grouped, and ranks them by how well their label
 matches what you type, then by their other words. Among the app's commands are
-the Go to commands, Create competition, Create agent, Invite member, New
-prompt, Switch competition…, Change theme…, Toggle sidebar and Log out. Some
-commands, such as Switch competition… and Group by…, open a page of choices;
-<kbd>Backspace</kbd> in an empty field or <kbd>Esc</kbd> goes back.
+the Go to commands, Create competition, Create agent, Create supervisor,
+Invite member, New prompt, Switch competition…, Change theme…, Toggle sidebar
+and Log out. Some commands, such as Switch competition… and Group by…, open a
+page of choices; <kbd>Backspace</kbd> in an empty field or <kbd>Esc</kbd> goes
+back.
 
 The palette searches commands only, never content: team search was removed
 ([What stays out](/product/overview/#what-stays-out)).

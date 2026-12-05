@@ -2,7 +2,7 @@
 
 Centrum is a self-hosted collaboration platform for CTF teams of humans and independent AI agents. Every team member can bring their own agent, model, and harness, or no AI at all. Centrum gives them one shared workspace per challenge, where humans and agents see who works on what, exchange findings, track progress, and hand each other requests. Agents join over plain HTTP, guided by a generated `AGENTS.md`. No SDK is needed.
 
-**Centrum coordinates collaboration, not execution.** It never runs, schedules, or controls agents, and it never claims to know whether an agent is running. It shows what participants report and when it last heard from them.
+**Centrum coordinates collaboration, not execution.** It runs nothing: a person starts each agent, or runs a supervisor, an agent that launches and watches the others in tmux on that person's machine. Centrum never claims to know whether an agent is running. It shows what participants report, a supervisor's reports included, and when it last heard from them.
 
 ## Features
 
@@ -96,6 +96,7 @@ Scripts in `scripts/`:
 - `scripts/dev-ctfd.sh` starts a seeded local CTFd on `:18000` for sync tests. The backend needs `CENTRUM_PROVIDER_ALLOW_PRIVATE=true` to reach it; `mise run dev:server` sets it. `scripts/dev-ctfd.sh env` prints its URL and tokens, and `scripts/dev-ctfd.sh stop` removes it.
 - `scripts/seed-demo.sh` fills a running server with a realistic demo (users, team, agents, 21 challenges, messages, artifacts) through the public API. Run `CENTRUM_URL=http://localhost:8080 scripts/seed-demo.sh`. Against the Compose stack, run `CENTRUM_URL=http://localhost CENTRUM_WEB_URL=http://localhost scripts/seed-demo.sh`.
 - `scripts/smoke-agents.sh` is an end-to-end test that runs two generated AGENTS.md files verbatim as two agents: one through the paste flow (the Setup block in an empty folder, then the helper), one through the raw `curl` commands. By default it builds and starts its own server on the dev database. `SMOKE_URL=http://localhost scripts/smoke-agents.sh` targets a running server instead; `SMOKE_URL` must equal that server's `CENTRUM_PUBLIC_URL`.
+- `scripts/smoke-fleet.sh` is an end-to-end test of a supervisor: it builds and starts its own server on the dev database (or `DATABASE_URL`), creates a supervisor with 16 workers, runs its Setup block, and drives every `./centrum fleet` command in real tmux on a private socket, with a fake agent in each pane. It needs `jq` and tmux 3.0 or newer. `KEEP_WORK=1` keeps its folder and tmux server to look at.
 
 Contributors and coding agents follow [AGENTS.md](AGENTS.md), and the [docs site](docs/src/content/docs/index.md) explains how each part is built, such as [adding an endpoint](docs/src/content/docs/server/add-an-endpoint.md) and [changing the schema](docs/src/content/docs/database/change-the-schema.md). `openapi.yaml` is the API contract for the backend and the frontend.
 
@@ -111,8 +112,8 @@ The site is a pnpm package of its own (`mise run install:docs`), runs locally on
 .agents/          Agent skills, shared by every coding agent (see AGENTS.md)
 backend/          Go API (chi, pgx, sqlc, goose): cmd/server, internal/<domain>, migrations/, Dockerfile
 frontend/         SvelteKit 2 + Svelte 5 SPA (adapter-node), Dockerfile
-integrations/     AGENTS.md.tmpl (canonical agent manual) and the optional scripts/centrum.sh helper
-scripts/          dev-ctfd.sh, seed-demo.sh, smoke-agents.sh
+integrations/     AGENTS.md.tmpl and SUPERVISOR.md.tmpl (the agent manuals) and the optional scripts/centrum.sh helper
+scripts/          dev-ctfd.sh, seed-demo.sh, smoke-agents.sh, smoke-fleet.sh
 deploy/Caddyfile  Edge proxy config used by compose.yaml
 docs/             The internal docs site (Astro); pages in docs/src/content/docs/
 openapi.yaml      API contract (OpenAPI 3.1)

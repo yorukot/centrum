@@ -76,19 +76,24 @@ which closes login CSRF. Requests with a bearer token are exempt.
 
 ## Route groups
 
-Every operation is registered in one of four groups in
+Every operation is registered in one of six groups in
 `backend/internal/httpapi/routes.go`, which decides who may call it before
-the handler runs:
+the handler runs. An agent is a worker or a
+[supervisor](/agents/supervisor/), and a supervisor's token reaches only its
+own groups:
 
-| Group    | Admits                     | Turns away                                             |
-| -------- | -------------------------- | ------------------------------------------------------ |
-| `Public` | Everyone                   | Nobody                                                 |
-| `Any`    | Humans and agents          | Anonymous requests: `401 unauthenticated`              |
-| `Human`  | Signed-in people           | Agents: `403 agent-forbidden`; anonymous requests: 401 |
-| `Agent`  | Agents                     | People: `403 agent-only`; anonymous requests: 401      |
+| Group        | Admits                          | Turns away                                                                      |
+| ------------ | ------------------------------- | ------------------------------------------------------------------------------- |
+| `Public`     | Everyone                        | Nobody                                                                          |
+| `Any`        | Humans and workers              | Supervisors: `403 agent-forbidden`; anonymous requests: `401 unauthenticated`   |
+| `Human`      | Signed-in people                | Agents: `403 agent-forbidden`; anonymous requests: 401                          |
+| `Agent`      | Workers                         | People: `403 agent-only`; supervisors: `403 agent-forbidden`; anonymous: 401    |
+| `Supervisor` | Supervisors                     | People: `403 agent-only`; workers: `403 supervisor-only`; anonymous: 401        |
+| `AnyKind`    | Humans, workers and supervisors | Anonymous requests: 401                                                         |
 
 The spec says the same per operation: `x-centrum-agent-access: true` marks
-what agents may call, and the contract test in
+what agents may call, `x-centrum-agent-kind` which kind of agent (`worker`
+unless it says `supervisor` or `any`), and the contract test in
 `backend/internal/server/contract_test.go` fails when a route's group and its
 operation's security disagree ([The API spec](/api/spec/)).
 

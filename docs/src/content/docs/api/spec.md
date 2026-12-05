@@ -48,7 +48,12 @@ until then. The [API reference](/api/) draws it.
 | `agentToken` only                                | Agents only; people get `agent-only`           |
 | `security: []`                                   | Anyone, signed in or not                       |
 
-An operation agents may call also sets `x-centrum-agent-access: true`, and
+An operation agents may call also sets `x-centrum-agent-access: true`.
+`x-centrum-agent-kind` says which agents: `worker` when it is left out,
+`supervisor` for the `/me/fleet` operations, or `any` for `GET /me`. A
+supervisor's token gets `agent-forbidden` from a worker's operation, and a
+worker's gets `supervisor-only` from a supervisor's
+([Supervisors](/agents/supervisor/#what-a-supervisor-token-reaches)).
 `x-centrum-min-role` names the lowest team role, `admin` or `owner`, a person
 needs when any member isn't enough. A write signed in by cookie must also send
 `X-Centrum-Client: web` ([Authentication](/server/authentication/)).
@@ -85,11 +90,11 @@ an upload answers `200` with the original file and note, and stores nothing.
 
 | Test                                                                                 | Fails when                                                                                                                                      |
 | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TestRouterMatchesOpenAPI`, in `backend/internal/server/contract_test.go`             | An operation isn't routed, a route isn't in the spec, an operation lacks an `operationId` or tags, or `x-centrum-agent-access` disagrees with `security` |
-| `TestRouteGroupsMatchSecurity`, same file                                            | An operation answers a request without credentials, an agent token or a session other than its `security` says                                  |
+| `TestRouterMatchesOpenAPI`, in `backend/internal/server/contract_test.go`             | An operation isn't routed, a route isn't in the spec, an operation lacks an `operationId` or tags, or `x-centrum-agent-access` or `x-centrum-agent-kind` disagrees with `security` |
+| `TestRouteGroupsMatchSecurity`, same file                                            | An operation answers a request without credentials, a worker's or a supervisor's token, or a session other than its `security` and `x-centrum-agent-kind` say |
 | `TestWireTypesMatchOpenAPI`, in `backend/internal/api/contract_test.go`               | A Go struct named like a schema has a field the schema lacks or lacks one it has, or a required field is `omitempty`                            |
 | `TestUserObjectsCarryAvatarURL`, in `backend/internal/api/avatar_contract_test.go`    | A user object with `display_name` lacks a required `avatar_url`                                                                                 |
-| `TestDocumentedEndpointsMatchContract`, in `backend/internal/agent/agentsmd/contract_test.go` | AGENTS.md names an operation agents can't call, or leaves out one they can                                                               |
+| `TestDocumentedEndpointsMatchContract`, in `backend/internal/agent/agentsmd/contract_test.go` | A worker's or a supervisor's AGENTS.md names an operation its kind of agent can't call, or leaves out one it can                          |
 
 `TestWireTypesMatchOpenAPI` pairs structs and schemas by name and flattens an
 embedded struct as the schema's `allOf`, so a new type is checked as soon as

@@ -4,6 +4,7 @@ description: The document each agent gets, how the server renders it, and why on
 order: 2
 code:
   - integrations/AGENTS.md.tmpl
+  - integrations/SUPERVISOR.md.tmpl
   - backend/internal/agent/agentsmd/
   - backend/internal/agent/routes.go
 ---
@@ -113,9 +114,29 @@ Centrum, unless the agent's folder already has its `centrum.env`.
 `agentsmd.Render` appends a `## Instructions from your user` section after the
 template, holding the default prompt of the agent's owner verbatim, in both
 renders. Each person picks their own default, and every agent they own gets it
-([Your default prompt](/product/prompts/#your-default-prompt)). The prompt
-isn't run through the template, so `{{` in it stays as written. Both responses
-name it in `default_prompt`, or send `null`.
+([Your default prompt](/product/prompts/#your-default-prompt)), except a
+supervisor: a default prompt is written for solving, and a supervisor never
+solves. The prompt isn't run through the template, so `{{` in it stays as
+written. Both responses name it in `default_prompt`, or send `null`, as they
+always do for a supervisor.
+
+## Supervisors and their workers
+
+A [supervisor](/agents/supervisor/) gets its own manual,
+`integrations/SUPERVISOR.md.tmpl`, rendered by `agentsmd.RenderSupervisor`
+from the same data: its folder and Setup work as a worker's, and the rest
+teaches the `fleet` commands, its loop and its powers. `TestGoldenSupervisor`
+pins it, at most 110 lines.
+
+A worker that a supervisor launches gets the supervised variant of the
+worker's template (`Data.Supervised`): no token, and a Setup that only runs
+`./centrum me`, since the supervisor's helper already wrote `centrum.env` and
+the helper into the folder, and one line
+saying a supervisor runs it and may restart it, so its notes belong in files.
+`TestGoldenSupervised` pins it. Only the fleet's
+`GET /me/fleet/workers/{workerRef}/agents-md` renders it; the owner's
+`GET /agents/{agentId}/agents-md` renders the ordinary one, to run the worker
+by hand.
 
 ## Line budget
 
@@ -127,14 +148,19 @@ Prose is one line per paragraph or list item, which the web app soft-wraps.
 
 ## Keeping it in sync
 
-- The backend embeds copies of the template and of the helper, which
-  `go generate ./internal/agent/agentsmd` in `backend/` refreshes.
-  `TestEmbeddedTemplateInSync` and `TestEmbeddedScriptInSync` fail when a copy
-  differs, so edit the files in `integrations/` and never the copies.
+- The backend embeds copies of both templates and of the helper, which
+  `go generate ./internal/agent/agentsmd` in `backend/` (`mise run gen:agents`)
+  refreshes. `TestEmbeddedTemplateInSync`,
+  `TestEmbeddedSupervisorTemplateInSync` and `TestEmbeddedScriptInSync` fail
+  when a copy differs, so edit the files in `integrations/` and never the
+  copies.
 - `TestDocumentedEndpointsMatchContract` checks every `METHOD /path` and every
-  `curl` to `$CENTRUM_URL` in the rendered document against `openapi.yaml`.
-  Each must be an operation an agent token may call, or a public one, and
-  every operation an agent token may call must appear, the JSON API behind the
-  web app included ([Contract tests](/api/spec/#contract-tests)).
+  `curl` to `$CENTRUM_URL` in each rendered manual against `openapi.yaml`.
+  Each must be an operation its kind of agent may call
+  (`x-centrum-agent-kind`), or a public one, and every operation it may call
+  must appear: for a worker, the JSON API behind the web app included
+  ([Contract tests](/api/spec/#contract-tests)).
 - `scripts/smoke-agents.sh` runs the shell blocks of two rendered documents
-  verbatim against a real server, substituting only the example IDs.
+  verbatim against a real server, substituting only the example IDs, and
+  `scripts/smoke-fleet.sh` runs a supervisor's Setup and `fleet` commands in
+  real tmux.

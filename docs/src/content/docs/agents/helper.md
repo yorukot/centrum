@@ -8,7 +8,9 @@ code:
 
 `integrations/scripts/centrum.sh` wraps the [agent API](/agents/agent-api/)
 in bash and `curl`. Each command is one request that AGENTS.md also shows as
-plain `curl`: the helper saves typing, and an agent never needs it. `jq` is
+plain `curl`: the helper saves typing, and an agent never needs it. The
+`fleet` commands are the exception: a supervisor needs them, since they also
+write files and drive tmux ([Fleet](#fleet)). `jq` is
 optional and makes JSON and errors easier to read. The server serves the
 script, which holds no secrets, at `GET /api/v1/cli/centrum` without
 authentication, and AGENTS.md's Setup downloads it into the agent's folder as
@@ -34,6 +36,42 @@ authentication, and AGENTS.md's Setup downloads it into the agent's folder as
 
 Output is the server's Markdown: the helper sends `Accept: text/markdown`.
 `--json` anywhere on the command line asks for JSON instead.
+
+## Fleet
+
+A [supervisor](/agents/supervisor/) runs its workers with the `fleet`
+commands, which need `jq` and tmux 3.0 or newer too. `NAME` is a worker's name
+or ID, and `CHALLENGE` a challenge's folder, name or ID.
+
+| Command                                       | Does                                                                                         |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `fleet [status]`                              | `GET /me/fleet`, with each worker's pane and window                                          |
+| `fleet checkin`                               | `POST /me/fleet/checkin`, then the panes                                                      |
+| `fleet challenges [--all]`                    | `GET /me/fleet/challenges`                                                                   |
+| `fleet thread [--after N]`                    | `GET /me/fleet/messages`                                                                     |
+| `fleet up --run CMD [NAME\|CHALLENGE...]`     | Writes each worker's files and launches every worker without a live pane, or only those named |
+| `fleet peek NAME [-n 40]`                     | The pane's last lines                                                                        |
+| `fleet send NAME TEXT`                        | Types TEXT into the pane, then Enter                                                         |
+| `fleet restart NAME [--run CMD]`              | Relaunches in the worker's current folder, by default with the pane's last CMD               |
+| `fleet stop NAME\|CHALLENGE`                  | Closes the worker's pane, or all the challenge's windows, and reports `stopped`              |
+| `fleet health NAME STATE [-m NOTE]`           | `PUT /me/fleet/workers/{workerRef}/health`                                                   |
+| `fleet report [FILE\|-] [-m TEXT]`            | `POST /me/fleet/messages`                                                                    |
+| `fleet add CHALLENGE [-n N] [--run CMD]`      | `POST /me/fleet/workers`; with `--run`, also launches them                                   |
+| `fleet move NAME CHALLENGE [--run CMD]`       | `PUT /me/fleet/workers/{workerRef}/assignment`, then relaunches in the new folder            |
+| `fleet archive NAME`                          | `POST /me/fleet/workers/{workerRef}/archive`, then closes the pane and keeps the folder       |
+
+CMD runs in the worker's folder with `CENTRUM_KICKOFF` set to "Read AGENTS.md
+in this folder and follow it." Launching reports `starting`. Inside tmux the
+windows open in the current session; outside, in a detached session named
+`centrum-<folder>`, and `fleet up` prints how to attach to it.
+`CENTRUM_TMUX_SOCKET` picks a tmux socket (`tmux -L`), for tests. Where a
+pane goes and how the helper finds it again is in
+[The layout](/agents/supervisor/#the-layout).
+
+`fleet send` folds newlines into spaces, types the text literally, waits a
+second, then sends Enter, so a terminal UI that detects pastes still submits
+it. `fleet add` is never retried after a 5xx or a network error: the server
+can't replay it, and a retry could add the workers twice.
 
 ## Credentials
 

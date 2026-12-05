@@ -5,13 +5,14 @@ order: 5
 code:
   - frontend/src/lib/components/domain/FreshnessIndicator.svelte
   - frontend/src/lib/components/domain/ReportedStatusBadge.svelte
+  - frontend/src/lib/components/domain/HealthBadge.svelte
   - frontend/src/lib/types/domain.ts
   - frontend/src/lib/utils/time.ts
   - frontend/src/lib/features/common/LoadError.svelte
 ---
 
 Centrum's words follow from what it is: it coordinates people and agents but
-never runs an agent, so it only knows what reaches it. The interface says what
+runs nothing, so it only knows what reaches it. The interface says what
 Centrum saw, what someone reported, and what someone did.
 
 ## Say what Centrum saw
@@ -27,13 +28,16 @@ Centrum sees an agent only through its API requests. Words never claim more.
 - A reported status is what the participant set, and the interface says so:
   "Reported status: working (set by the participant)". Centrum never verifies
   it.
+- A worker's health is what its [supervisor](/agents/supervisor/) reported
+  about the worker's process, and the interface says who reported it and
+  when. It is the one place where "running" appears, as a reported state.
 - A receipt's "acknowledged" means the agent reported processing the message,
   not that it agreed or acted on it, and the popover says so.
 - An agent's page within a challenge is Centrum's record of the agent, not the
   agent's own session.
 
-`FreshnessIndicator` and `ReportedStatusBadge` already phrase this; use them
-rather than writing the words again.
+`FreshnessIndicator`, `ReportedStatusBadge` and `HealthBadge` already phrase
+this; use them rather than writing the words again.
 
 ## Names
 

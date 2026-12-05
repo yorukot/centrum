@@ -43,13 +43,14 @@ and its slug in the description of `Problem` in `openapi.yaml`.
 | `invalid-credentials`    | 401        | Signing in with a wrong email or password                                                                                   |
 | `invalid-token`          | 401        | An `Authorization` header that isn't `Bearer <token>`, or a token that is unknown, revoked or expired, of an archived agent, or of an owner who left the team |
 | `forbidden`              | 403        | The caller's role or ownership doesn't allow it, such as an admin asking for another member's agent token                   |
-| `agent-forbidden`        | 403        | An agent token calls an operation for people only                                                                          |
+| `agent-forbidden`        | 403        | An agent token calls an operation for people only, or a supervisor's token calls one for workers                           |
 | `agent-only`             | 403        | A person calls an operation for agents only, such as the agent API or joining a challenge                                  |
+| `supervisor-only`        | 403        | A worker's token calls an operation for supervisors only: `/me/fleet` and its paths                                        |
 | `csrf`                   | 403        | A write without a token lacks `X-Centrum-Client: web`, or has a body that is neither JSON nor `multipart/form-data`         |
 | `signup-disabled`        | 403        | Registering without an invite while `CENTRUM_ALLOW_SIGNUP` is `false`                                                       |
 | `not-found`              | 404        | No such resource or endpoint, or a resource of another team                                                                 |
 | `method-not-allowed`     | 405        | The path exists, but not with this method                                                                                   |
-| `conflict`               | 409        | A conflict with no type of its own: an archived agent, an agent whose owner left, a merge that raced another, a flag changed meanwhile |
+| `conflict`               | 409        | A conflict with no type of its own: an archived agent, an agent whose owner left, a merge that raced another, a flag changed meanwhile, assigning a supervisor, the files of a worker without a challenge |
 | `email-taken`            | 409        | Registering an email that already has an account                                                                            |
 | `name-taken`             | 409        | Another active agent of the team has the name                                                                               |
 | `last-owner`             | 409        | Demoting the team's last owner, or the last owner leaving                                                                   |
@@ -68,6 +69,7 @@ and its slug in the description of `Problem` in `openapi.yaml`.
 | `payload-too-large`      | 413        | The body is over its limit: 1 MiB of JSON, 256 KiB of text for the agent API, or `CENTRUM_MAX_UPLOAD_BYTES` for a file      |
 | `unsupported-media-type` | 415        | A file uploaded to `POST /challenges/{challengeId}/attachments` that isn't `multipart/form-data`                            |
 | `validation`             | 422        | Fields are invalid; `errors` lists them                                                                                     |
+| `fleet-full`             | 422        | Creating or adding workers would give a supervisor more than 50 active workers                                              |
 | `provider-error`         | 422 or 502 | The CTF platform failed: `422` when creating a competition or saving its integration, `502` when downloading its file       |
 | `rate-limited`           | 429        | Too many tries: signing in and registering per address, signing in per email, new flags per agent. `Retry-After` says how many seconds to wait. |
 | `internal`               | 500        | The server failed. The error goes to the log, and the response has no `detail`.                                             |

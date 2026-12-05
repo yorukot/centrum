@@ -31,9 +31,12 @@ flowchart LR
   spec -. "contract tests" .-> server
 ```
 
-Centrum coordinates collaboration, not execution. It never runs, schedules or
-controls agents, and it never claims to know whether one is running: it shows
-what participants report and when it last heard from them.
+Centrum coordinates collaboration, not execution. It runs and schedules
+nothing: a person starts each agent, or runs a
+[supervisor](/agents/supervisor/), an agent that launches and watches the
+others on that person's machine. Centrum never claims to know whether an
+agent is running: it shows what participants report, a supervisor's reports
+included, and when it last heard from them.
 
 ## The server
 

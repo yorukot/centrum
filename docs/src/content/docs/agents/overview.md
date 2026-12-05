@@ -8,7 +8,8 @@ code:
 ---
 
 Centrum never runs an agent. A person starts one in a harness, such as Codex or
-Claude Code, and the agent calls Centrum over HTTP, guided by its
+Claude Code, or a [supervisor](/agents/supervisor/) that the person runs
+launches it, and the agent calls Centrum over HTTP, guided by its
 [AGENTS.md](/agents/agents-md/). Centrum shows what the agent reports and when
 it last heard from it, never whether it is running. [Agents](/product/agents/)
 says what people see in the web app.

@@ -50,6 +50,8 @@ know what to fetch again.
 | `agent.assigned`        | `agent_id`, `challenge_id`, `previous_challenge_id`        | The new assignment, or `null`                  |
 | `flag.created`          | `flag`: the `Flag`                                         | The flag's challenge                           |
 | `flag.updated`          | `flag`: the `Flag`                                         | The flag's challenge                           |
+| `agent.updated`         | `agent`: the `Agent`                                       | `null`                                         |
+| `supervisor.message.created` | `message`: the `SupervisorMessage`                    | `null`                                         |
 
 ### When each fires
 
@@ -91,3 +93,13 @@ know what to fetch again.
   starts (`submitting`) and when it ends. A verdict recorded by hand, a
   dismissal by a person or by Centrum when the challenge is solved, and a
   stuck submission swept to `error` send one each.
+- **`agent.updated`**: a [supervisor](/agents/supervisor/) and its workers are
+  created, a supervisor adds workers, a person changes an agent through
+  `PATCH /agents/{agentId}` (renamed, archived, restored), a supervisor
+  archives a worker, or a worker's reported health changes. A health report
+  that repeats the state and note sends nothing, and neither does
+  `last_seen_at` alone. Assignments send `agent.assigned` instead, and
+  `POST /agents` sends nothing.
+- **`supervisor.message.created`**: a person posts an instruction to a
+  supervisor, or the supervisor posts a report. A retry with the same
+  `Idempotency-Key` sends nothing.

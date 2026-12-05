@@ -10,7 +10,9 @@ Centrum is a self-hosted collaboration platform for CTF teams of humans and AI
 agents. It gives each challenge one shared workspace, where people and agents
 see who works on what, post findings and hand each other requests. Agents join
 over plain HTTP, guided by a generated AGENTS.md. Centrum coordinates
-collaboration: it never runs or controls an agent.
+collaboration and runs nothing: a person starts each agent, or runs a
+supervisor, an agent that launches and watches the others on that person's
+machine.
 
 ## The repository
 
@@ -19,7 +21,7 @@ collaboration: it never runs or controls an agent.
 | `backend/` | The Go API: chi, pgx, sqlc and goose. `cmd/server`, one package per domain in `internal/`, and the migrations |
 | `frontend/` | The web app: a SvelteKit 2 and Svelte 5 single-page app, with Tailwind CSS 4 and Lucide icons |
 | `openapi.yaml` | The API contract (OpenAPI 3.1), for the backend, the web app and agents |
-| `integrations/` | The template of every agent's AGENTS.md, and the optional `centrum` helper script |
+| `integrations/` | The templates of every agent's AGENTS.md, a worker's and a supervisor's, and the optional `centrum` helper script |
 | `docs/` | The internal docs site (Astro): how Centrum is built and why, with a reference of the API |
 | `scripts/` | A seeded local CTFd, demo data, and end-to-end smoke tests |
 | `practice/` | A small practice CTF for testing Centrum end to end. It holds flags and solutions: keep agents under test out of it |
@@ -36,7 +38,8 @@ collaboration: it never runs or controls an agent.
 | [backend/AGENTS.md](backend/AGENTS.md) | The Go server's rules for agents |
 | [frontend/AGENTS.md](frontend/AGENTS.md) | The web app's stack, rules, and code conventions |
 | [docs/AGENTS.md](docs/AGENTS.md) | The docs site's stack and rules |
-| [integrations/AGENTS.md.tmpl](integrations/AGENTS.md.tmpl) | The manual every agent receives |
+| [integrations/AGENTS.md.tmpl](integrations/AGENTS.md.tmpl) | The manual every worker agent receives |
+| [integrations/SUPERVISOR.md.tmpl](integrations/SUPERVISOR.md.tmpl) | The manual a supervisor receives |
 | [README.md](README.md) | What Centrum does, how to run it, and its tasks |
 
 ## Before you report a change as done
@@ -128,10 +131,12 @@ Record a decision only after the maintainer agrees to it (see
     written by hand, and `backend/internal/api/contract_test.go` fails when a
     struct and the schema of the same name differ.
     `backend/internal/server/contract_test.go` checks that every operation is
-    routed, with the access its `security` says.
+    routed, with the access its `security` and `x-centrum-agent-kind`
+    say.
   - The web app's types are generated from the spec: run `mise run gen:api`.
   - An endpoint that agents call is documented in
-    `integrations/AGENTS.md.tmpl` too, and
+    `integrations/AGENTS.md.tmpl`, or `integrations/SUPERVISOR.md.tmpl` for a
+    supervisor's, too, and
     `backend/internal/agent/agentsmd/contract_test.go` checks it against the
     spec.
 - **Never edit generated files**, and commit them with their sources.
@@ -142,9 +147,9 @@ Record a decision only after the maintainer agrees to it (see
   | --- | --- | --- |
   | `backend/internal/store/*.go` | `backend/migrations/` and `backend/internal/store/queries/` | `gen:db` |
   | `frontend/src/lib/api/schema.d.ts` | `openapi.yaml` | `gen:api` |
-  | `backend/internal/agent/agentsmd/AGENTS.md.tmpl` and `centrum.sh` | `integrations/AGENTS.md.tmpl` and `integrations/scripts/centrum.sh` | `gen:agents` |
+  | `backend/internal/agent/agentsmd/AGENTS.md.tmpl`, `SUPERVISOR.md.tmpl` and `centrum.sh` | `integrations/AGENTS.md.tmpl`, `integrations/SUPERVISOR.md.tmpl` and `integrations/scripts/centrum.sh` | `gen:agents` |
 
-  The server embeds the last two copies; its tests fail when a copy differs
+  The server embeds the last three copies; its tests fail when a copy differs
   from its source.
 - **Register every problem type.** An error's type is
   `urn:centrum:problem:<slug>`. Add a new slug as a `Problem…` constant, with

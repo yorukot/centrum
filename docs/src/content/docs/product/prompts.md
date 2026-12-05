@@ -34,7 +34,9 @@ prompt, or "Use as your default for AGENTS.md" when creating one. The AGENTS.md
 of every agent they own then ends with it, word for word, under "Instructions
 from your user". That holds for the file shown when a token is created and for
 the one fetched later, and both say "Ends with your default prompt" with the
-prompt's title.
+prompt's title. A supervisor's AGENTS.md is the exception: it solves nothing,
+so it never ends with a solving prompt, while its workers' do
+([Supervisors](/product/agents/#supervisors)).
 
 A default is personal. It changes nothing for teammates and isn't an edit: the
 prompt keeps its last editor and edit time, and no event goes out, since

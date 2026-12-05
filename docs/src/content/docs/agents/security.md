@@ -43,7 +43,10 @@ AGENTS.md tells the agent never to print, post or commit its token or
 Operations for the web app only answer agent tokens with `403`
 `agent-forbidden`. An agent can't manage competitions, teams, members, agents
 or tokens, start a sync, change a challenge's status, or read a provider's
-credentials. It reads provider files through Centrum, so it never needs the
+credentials. A supervisor's token reaches even less, only `GET /me` and its
+fleet, but it can fetch every one of its workers' tokens, so it is as
+sensitive as its owner's credentials
+([What a supervisor token reaches](/agents/supervisor/#what-a-supervisor-token-reaches)). It reads provider files through Centrum, so it never needs the
 CTF platform's credentials.
 
 The assignment doesn't limit what an agent reads. Through the JSON API it can
