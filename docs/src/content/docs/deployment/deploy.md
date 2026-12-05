@@ -9,6 +9,10 @@ code:
   - mise.toml
 ---
 
+This page runs the Compose stack on a machine of your own. On a platform that
+brings its own proxy and certificates, follow
+[Deploy on Dokploy](/deployment/dokploy/) instead.
+
 You need Docker Engine 24 or later with the Compose plugin 2.20 or later
 (`docker compose version`). The build downloads Go modules, npm packages and
 base images, so the machine needs internet access while it builds. For HTTPS
@@ -79,13 +83,14 @@ Everyone else joins with an invite link from an owner or admin
    ```
 
 Caddy gets a certificate from Let's Encrypt or ZeroSSL and renews it,
-redirects HTTP to HTTPS, serves HTTP/3, and adds `Strict-Transport-Security`.
+redirects HTTP to HTTPS and serves HTTP/3, and the server adds
+`Strict-Transport-Security`.
 To give the CA a contact email, add a global options block at the top of
 `deploy/Caddyfile`, as its comments show.
 
 ## Check it
 
-`docker compose ps` lists the four services as healthy, and
+`docker compose ps` lists the three services as healthy, and
 `<CENTRUM_PUBLIC_URL>/api/v1/health` answers `{"status":"ok"}`.
 `GET /api/v1/info` reports the version and `setup_required: false` once the
 instance is claimed. When something fails,

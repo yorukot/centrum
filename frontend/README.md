@@ -15,15 +15,15 @@ CENTRUM_BACKEND_URL=http://127.0.0.1:9000 mise run dev:web    # point the proxy 
 
 `dev:web` installs the packages first. The other tasks run the `package.json` scripts: `lint:web` runs `check` and `lint`, `fmt:web` runs `format`, and `gen:api` runs `openapi:types`.
 
-| Script               | What it does                                                                                                                           |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`           | Vite dev server on :5173. `/api` is proxied to `CENTRUM_BACKEND_URL` (default `http://127.0.0.1:8080`), with SSE streaming unbuffered. |
-| `pnpm build`         | Production build with `@sveltejs/adapter-node` into `build/` (`node build`).                                                           |
-| `pnpm preview`       | Serves the production build (same `/api` proxy).                                                                                       |
-| `pnpm check`         | `svelte-kit sync` + `svelte-check`, failing on warnings.                                                                               |
-| `pnpm lint`          | `prettier --check` + ESLint.                                                                                                           |
-| `pnpm format`        | Prettier (with the Svelte and Tailwind class-sorting plugins).                                                                         |
-| `pnpm openapi:types` | Regenerates `src/lib/api/schema.d.ts` from `../openapi.yaml`.                                                                          |
+| Script               | What it does                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`           | Vite dev server on :5173. `/api` is proxied to `CENTRUM_BACKEND_URL` (default `http://127.0.0.1:8080`), with SSE streaming unbuffered.                  |
+| `pnpm build`         | Static production build with `@sveltejs/adapter-static` into `build/`, with `.br` and `.gz` copies. The root `Dockerfile` embeds it into the Go server. |
+| `pnpm preview`       | Serves the production build (same `/api` proxy).                                                                                                        |
+| `pnpm check`         | `svelte-kit sync` + `svelte-check`, failing on warnings.                                                                                                |
+| `pnpm lint`          | `prettier --check` + ESLint.                                                                                                                            |
+| `pnpm format`        | Prettier (with the Svelte and Tailwind class-sorting plugins).                                                                                          |
+| `pnpm openapi:types` | Regenerates `src/lib/api/schema.d.ts` from `../openapi.yaml`.                                                                                           |
 
 ## Page map
 

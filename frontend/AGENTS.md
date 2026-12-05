@@ -5,7 +5,7 @@ Rules for `frontend/`. The root [AGENTS.md](../AGENTS.md) applies too.
 
 ## Stack
 
-SvelteKit 2 as a single-page app (`ssr = false`, served by adapter-node),
+SvelteKit 2 as a single-page app (`ssr = false`, built by adapter-static and served by the Go server),
 Svelte 5, TypeScript 5.9, Vite 8, Tailwind CSS 4, bits-ui 2, openapi-fetch,
 Lucide icons (`@lucide/svelte`), and marked with DOMPurify for Markdown. The
 package manager is pnpm, pinned in `mise.toml` and in `packageManager` in

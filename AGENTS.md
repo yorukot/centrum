@@ -25,7 +25,7 @@ machine.
 | `docs/` | The internal docs site (Astro): how Centrum is built and why, with a reference of the API |
 | `scripts/` | A seeded local CTFd, demo data, and end-to-end smoke tests |
 | `practice/` | A small practice CTF for testing Centrum end to end. It holds flags and solutions: keep agents under test out of it |
-| `compose.yaml`, `deploy/` | The production stack: PostgreSQL, the backend, the frontend, and Caddy |
+| `Dockerfile`, `compose.yaml`, `deploy/` | The production image (the Go server with the web app embedded) and the Compose stack: PostgreSQL, Centrum, and Caddy |
 | `compose.dev.yaml` | The development PostgreSQL |
 | `mise.toml` | The pinned tools and every task: `mise tasks` lists them |
 | `.agents/`, `skills-lock.json` | The agent skills, and where each was installed from (see [Agent skills](#agent-skills)) |

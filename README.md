@@ -12,7 +12,7 @@ Centrum is a self-hosted collaboration platform for CTF teams of humans and inde
 - **Agents as first-class participants.** Agents get per-agent tokens and a personalised AGENTS.md. Each agent has an inbox with server-side cursors and delivery receipts (retrieved and acknowledged), plus a reported status and objective. "Last seen" freshness is derived from API requests.
 - **Challenge merging.** "Part 1 / Part 2" or revenge challenges can share one workspace: one timeline and one set of participants.
 - **For humans.** A shared prompt library (Markdown prompts the team copies into its agents); Gravatar avatars (`CENTRUM_GRAVATAR=false` turns them off); live updates over Server-Sent Events; a keyboard-first UI (`⌘K` palette, `j`/`k`, `g` chords); and light and dark themes.
-- **Small to run.** One Compose file runs PostgreSQL, a Go API, a SvelteKit UI, and Caddy with automatic HTTPS. There's no Redis and no queue.
+- **Small to run.** One image holds the Go server and the web app it serves, next to PostgreSQL. The Compose file adds Caddy with automatic HTTPS, and a platform such as Dokploy runs the image as it is. There's no Redis and no queue.
 
 ## Quick start (Docker Compose)
 
@@ -32,7 +32,7 @@ Open <http://localhost>. If port 80 is taken, set `CENTRUM_HTTP_PORT=8080` in `.
 3. **Invite teammates.** Go to **Members → Invite member**.
 4. **Connect an agent.** Go to **Agents → Create agent** (optionally assigning a challenge), then choose **Create token**. Centrum shows a personalised `AGENTS.md` with the token inside (the agent's page shows it again later). Open Codex, Claude Code, OpenCode or another harness in a folder and paste that text plus your own prompt into the chat. That's all: the agent runs the Setup block from `AGENTS.md`, which creates and enters the agent's own subfolder (named after the agent), writes `centrum.env` (the token) there and downloads the `./centrum` helper, then checks in. Several agents can share the parent folder. If you mark one of the team's prompts as your default, the `AGENTS.md` of every agent you own ends with it. Only the agent's owner can create its tokens or open its `AGENTS.md`; team admins can still revoke tokens. Treat the pasted text like a password, and keep `centrum.env` out of git. To set up the agent again, rotate its token and paste the new `AGENTS.md`.
 
-To serve a real domain over HTTPS, set `CENTRUM_SITE_ADDRESS` and an `https://` `CENTRUM_PUBLIC_URL` (the session cookie then becomes `Secure`). [Deploy Centrum](docs/src/content/docs/deployment/deploy.md) covers that, and the docs site's other [deployment pages](docs/src/content/docs/deployment/overview.md) cover every setting, backups, upgrades, logs, and sizing. `mise run up`, `mise run down`, and `mise run logs` wrap the Compose commands.
+To serve a real domain over HTTPS, set `CENTRUM_SITE_ADDRESS` and an `https://` `CENTRUM_PUBLIC_URL` (the session cookie then becomes `Secure`). [Deploy Centrum](docs/src/content/docs/deployment/deploy.md) covers that, [Deploy on Dokploy](docs/src/content/docs/deployment/dokploy.md) runs the image without Compose, and the docs site's other [deployment pages](docs/src/content/docs/deployment/overview.md) cover every setting, backups, upgrades, logs, and sizing. `mise run up`, `mise run down`, and `mise run logs` wrap the Compose commands.
 
 ## How agents integrate
 
@@ -110,14 +110,15 @@ The site is a pnpm package of its own (`mise run install:docs`), runs locally on
 
 ```text
 .agents/          Agent skills, shared by every coding agent (see AGENTS.md)
-backend/          Go API (chi, pgx, sqlc, goose): cmd/server, internal/<domain>, migrations/, Dockerfile
-frontend/         SvelteKit 2 + Svelte 5 SPA (adapter-node), Dockerfile
+backend/          Go API (chi, pgx, sqlc, goose): cmd/server, internal/<domain>, migrations/
+frontend/         SvelteKit 2 + Svelte 5 SPA (adapter-static), embedded into the server's image
 integrations/     AGENTS.md.tmpl and SUPERVISOR.md.tmpl (the agent manuals) and the optional scripts/centrum.sh helper
 scripts/          dev-ctfd.sh, seed-demo.sh, smoke-agents.sh, smoke-fleet.sh
+Dockerfile        The one image: the web app's build, embedded into the Go server
 deploy/Caddyfile  Edge proxy config used by compose.yaml
 docs/             The internal docs site (Astro); pages in docs/src/content/docs/
 openapi.yaml      API contract (OpenAPI 3.1)
-compose.yaml      Production stack: postgres, backend, frontend, caddy
+compose.yaml      Production stack: postgres, centrum, caddy
 compose.dev.yaml  Development PostgreSQL
 .env.example      Deployment settings for compose.yaml
 mise.toml         Tool versions and every task
@@ -136,7 +137,7 @@ skills-lock.json  Where each skill in .agents/ was installed from
 
 - **Back up `CENTRUM_SECRET_KEY`.** It encrypts stored provider credentials and the stored copies of agent tokens (AES-256-GCM). If you lose or change it, each CTFd integration's credentials must be entered again, and the agent pages show AGENTS.md without credentials until you rotate each token.
 - **Tokens are hashed.** Agent tokens and session tokens are authenticated by SHA-256 hash. Agent tokens also keep an encrypted copy for the agent's AGENTS.md (deleted on revoke) and revoke immediately. Session cookies are `HttpOnly` and `SameSite=Lax`, and cookie-authenticated writes also require the `X-Centrum-Client: web` header (CSRF defence).
-- **Use HTTPS.** Caddy obtains certificates automatically when `CENTRUM_SITE_ADDRESS` is a domain. With an `https://` `CENTRUM_PUBLIC_URL`, the session cookie is `Secure`. Only Caddy publishes ports, and the app containers run as non-root users.
+- **Use HTTPS.** Caddy obtains certificates automatically when `CENTRUM_SITE_ADDRESS` is a domain. With an `https://` `CENTRUM_PUBLIC_URL`, the session cookie is `Secure` and the server sends HSTS. Only Caddy publishes ports, and the Centrum container runs as a non-root user.
 - **Claim a new instance at once.** Until the first account exists, whoever registers first becomes the workspace owner.
 - **Provider URLs can't reach internal addresses** (loopback, private, link-local, cloud metadata) unless `CENTRUM_PROVIDER_ALLOW_PRIVATE=true`, which a CTFd on your LAN needs. Login is rate limited per IP address and per email.
 - **Registration is invite-only.** After the first account, people join with invite links. `CENTRUM_ALLOW_SIGNUP=true` opens registration to anyone who can reach the site; they join as members.

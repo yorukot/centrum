@@ -1,7 +1,7 @@
 ---
 title: Back up and restore
 description: Copy the database and the files of an installation, and put them back.
-order: 4
+order: 5
 code:
   - compose.yaml
 ---
@@ -41,10 +41,10 @@ issuing them again may run into the CA's rate limits
 On a new machine, run `docker compose up -d --wait` once first, which creates
 the volumes.
 
-1. Stop the backend:
+1. Stop the server:
 
    ```sh
-   docker compose stop backend
+   docker compose stop centrum
    ```
 
 2. Restore the database over the current one:
@@ -53,7 +53,7 @@ the volumes.
    docker compose exec -T postgres pg_restore -U centrum -d centrum --clean --if-exists --no-owner < centrum-db-2026-12-04.dump
    ```
 
-3. Unpack the files. `tar` keeps their owner, uid 10001, the backend's user:
+3. Unpack the files. `tar` keeps their owner, uid 10001, the server's user:
 
    ```sh
    docker run --rm -v centrum_backend_data:/data -v "$PWD":/backup alpine:3.25 \
@@ -61,11 +61,11 @@ the volumes.
    ```
 
 4. Make sure `.env` has the `CENTRUM_SECRET_KEY` the dump was taken with, then
-   start the backend:
+   start the server:
 
    ```sh
-   docker compose start backend
+   docker compose start centrum
    ```
 
-The backend turns healthy in `docker compose ps`, competitions sync again,
+The server turns healthy in `docker compose ps`, competitions sync again,
 and the artifacts download.

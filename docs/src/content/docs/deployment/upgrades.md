@@ -1,13 +1,13 @@
 ---
 title: Upgrade Centrum
 description: Move an installation to a newer version, roll it back, and upgrade Postgres.
-order: 5
+order: 6
 code:
   - compose.yaml
-  - backend/Dockerfile
+  - Dockerfile
 ---
 
-An upgrade rebuilds the images and restarts the stack. The new backend
+An upgrade rebuilds the image and restarts the stack. The new server
 applies its migrations before it listens, so there is no separate migration
 step ([Migrations](/database/migrations/)).
 
@@ -27,12 +27,17 @@ step ([Migrations](/database/migrations/)).
    docker compose up -d --wait
    ```
 
-`--wait` returns once every service is healthy. The backend's health check
+`--wait` returns once every service is healthy. The server's health check
 passes only after the migrations have run, and `GET /api/v1/info` reports the
 new version.
 
-If a migration fails, the backend exits and Docker restarts it, again and
-again. `docker compose logs backend` shows the error.
+If a migration fails, the server exits and Docker restarts it, again and
+again. `docker compose logs centrum` shows the error.
+
+An installation from before the web app moved into the server ran it as
+separate `backend` and `frontend` services. Add `--remove-orphans` to the
+first `docker compose up` after that change, to remove their containers. The
+data stays: the `backend_data` volume keeps its name.
 
 ## Roll back
 

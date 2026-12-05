@@ -8,6 +8,7 @@ code:
   - backend/internal/app/
   - backend/internal/httpapi/
   - backend/internal/deps/
+  - backend/internal/web/
   - backend/go.mod
 ---
 
@@ -36,7 +37,8 @@ Each is a folder in `backend/internal/`. The shared plumbing:
 
 | Package     | Holds                                                                                                     |
 | ----------- | --------------------------------------------------------------------------------------------------------- |
-| `server`    | The handler: global middleware, the `/api/v1` router, and a call to every domain's `Register`             |
+| `server`    | The handler: global middleware, the `/api/v1` router, a call to every domain's `Register`, and the web app for every other path |
+| `web`       | The web app's embedded build, served with `index.html` as the fallback ([One image](/deployment/overview/#one-image)) |
 | `app`       | `Deps`, the dependencies every domain gets, and `Background`, the long-running services                   |
 | `httpapi`   | The principal, middleware, route groups, problems, JSON, validation, cursors, and the team `Authorizer`   |
 | `api`       | The JSON wire types, one per schema in `openapi.yaml`                                                     |

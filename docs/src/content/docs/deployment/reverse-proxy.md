@@ -1,7 +1,7 @@
 ---
 title: Use another reverse proxy
 description: Put Centrum behind your own proxy, either in front of Caddy or in its place.
-order: 6
+order: 7
 code:
   - compose.yaml
   - deploy/Caddyfile
@@ -9,9 +9,9 @@ code:
 
 Whatever proxy you use, it must keep three rules:
 
-- The app and the API share one origin, because the session cookie and
-  `/api/v1` are same-origin. Keep the API at `/api`; no other prefix works.
-- `/api/*` isn't buffered. `GET /api/v1/events` is a Server-Sent Events
+- Everything goes to the server, which serves the app and the API on one
+  origin. Don't move the API off `/api`; no other prefix works.
+- Responses aren't buffered. `GET /api/v1/events` is a Server-Sent Events
   stream that sends a comment every 25 seconds and lasts as long as a tab.
 - `text/event-stream` isn't compressed.
 
@@ -31,9 +31,9 @@ This changes the least.
    ```
 
 2. Apply it with `docker compose up -d`.
-3. Point your TLS-terminating proxy at `http://127.0.0.1:8081`, turn off its
-   response buffering, and let it set `Strict-Transport-Security`: Caddy adds
-   that header only when it terminates TLS itself.
+3. Point your TLS-terminating proxy at `http://127.0.0.1:8081`, and turn off its
+   response buffering. The server sends `Strict-Transport-Security` since the
+   public URL is `https://`.
 4. So that sessions record clients' addresses rather than your proxy's, add
    your proxy to Caddy's global
    [`trusted_proxies`](https://caddyserver.com/docs/caddyfile/options#trusted-proxies)
@@ -43,24 +43,22 @@ This changes the least.
 
 ## Replace Caddy
 
-1. Publish the backend and the frontend on loopback and turn Caddy off, in a
+1. Publish the server on loopback and turn Caddy off, in a
    `compose.override.yaml` beside `compose.yaml`, which Compose loads by
    itself:
 
    ```yaml
    services:
-     backend:
+     centrum:
        ports: ['127.0.0.1:8080:8080']
-     frontend:
-       ports: ['127.0.0.1:3000:3000']
      caddy:
        profiles: ['disabled']
    ```
 
-2. Route `/api/` to the backend and the rest to the frontend. With nginx:
+2. Send everything to the server. With nginx:
 
    ```nginx
-   location /api/ {
+   location / {
        proxy_pass http://127.0.0.1:8080;
        proxy_http_version 1.1;
        proxy_set_header Host $host;
@@ -70,15 +68,11 @@ This changes the least.
        proxy_read_timeout 1h;
        client_max_body_size 101m;        # a little above CENTRUM_MAX_UPLOAD_BYTES
    }
-   location / {
-       proxy_pass http://127.0.0.1:3000;
-       proxy_set_header Host $host;
-   }
    ```
 
 3. Apply it with `docker compose up -d`.
 
-Published ports reach the backend from Docker's bridge gateway, a private
+Published ports reach the server from Docker's bridge gateway, a private
 address, so the default `CENTRUM_TRUSTED_PROXIES=private` believes the
 `X-Forwarded-For` that nginx sets.
 

@@ -20,10 +20,9 @@ run shell commands works and none needs an SDK.
 
 ```mermaid
 flowchart LR
-  app["SvelteKit app"] -- "/api/v1 with a cookie" --> caddy["Caddy"]
-  agent["Agent"] -- "/api/v1 with a token" --> caddy
-  caddy -- "/api/*" --> server["Go server"]
-  caddy -- "everything else" --> web["SvelteKit server"]
+  app["SvelteKit app"] -- "/api/v1 with a cookie" --> server["Go server"]
+  agent["Agent"] -- "/api/v1 with a token" --> server
+  server -- "the app's files" --> app
   server -- "events over SSE" --> app
   server --> db[("Postgres")]
   server -- "sync and flag attempts" --> ctfd["CTFd"]
@@ -48,8 +47,8 @@ of expired sessions, and the sweep of interrupted flag submissions. There is
 no Redis, queue or job runner.
 
 The rate limits and the [event broker](/server/realtime/) live in the
-process's memory, and the Compose stack runs one backend
-([One backend](/deployment/overview/#one-backend)).
+process's memory, so a deployment runs one server
+([One server](/deployment/overview/#one-server)).
 
 ## Postgres
 
@@ -62,16 +61,17 @@ are files on disk, under `CENTRUM_DATA_DIR`.
 ## The web app shares the API's origin
 
 The web app is SvelteKit 2 with Svelte 5, with server rendering off
-(`ssr = false`); adapter-node serves the page shell and the assets. It calls
+(`ssr = false`), so adapter-static builds it to files and the Go server
+embeds and serves them ([One image](/deployment/overview/#one-image)). It calls
 `/api/v1` with openapi-fetch, typed from the spec, sending the session cookie
 and `X-Centrum-Client: web` on every request.
 
 The app and the API share one origin, because the session cookie and
-`/api/v1` are same-origin. A proxy puts them together: in development, Vite
-in `frontend/vite.config.ts` sends `/api` to the server on `:8080`; in the
-Compose stack, Caddy sends `/api/*` to the backend and everything else to the
-frontend. The frontend's own server doesn't proxy `/api`. Both proxies pass
-the event stream through unbuffered ([Live updates](/server/realtime/)).
+`/api/v1` are same-origin. In production the server is that origin: one
+image, with nothing to route in front, so any proxy or platform can run it.
+In development, Vite in `frontend/vite.config.ts` serves the app and sends
+`/api` to the server on `:8080`, passing the event stream through unbuffered
+([Live updates](/server/realtime/)).
 
 The app calls the API and renders what it gets. Derived values, such as an
 agent's freshness, active counts, a challenge's

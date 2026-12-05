@@ -52,7 +52,7 @@ The broker delivers to whole teams, so a change that concerns one person,
 such as their default prompt, publishes nothing.
 
 An event reaches only the streams open on the process that published it
-([One backend](/deployment/overview/#one-backend)).
+([One server](/deployment/overview/#one-server)).
 
 ## The stream
 
