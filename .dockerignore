@@ -1,0 +1,20 @@
+# An allowlist: only what the image is built from. practice/ (flags and
+# solutions), tmp/, agent worktrees and secrets never enter the build context.
+*
+!backend/
+!frontend/
+!integrations/
+
+**/.env
+**/.env.*
+**/node_modules
+backend/bin/
+backend/data/
+backend/tmp/
+backend/internal/web/dist/
+frontend/build/
+frontend/.svelte-kit/
+frontend/.vite/
+frontend/vite.config.ts.timestamp-*
+**/*.test
+**/coverage.*

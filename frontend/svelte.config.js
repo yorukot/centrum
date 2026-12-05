@@ -1,4 +1,4 @@
-import adapter from '@sveltejs/adapter-node';
+import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
 /** @type {import('@sveltejs/kit').Config} */
@@ -9,7 +9,10 @@ const config = {
 		runes: true
 	},
 	kit: {
-		adapter: adapter({ out: 'build' })
+		// A static SPA: the Go server embeds build/ and answers every other path
+		// with index.html (docs/src/content/docs/deployment/overview.md, "One image").
+		// precompress writes .br and .gz copies, which the server sends as they are.
+		adapter: adapter({ pages: 'build', assets: 'build', fallback: 'index.html', precompress: true })
 	}
 };
 

@@ -15,6 +15,9 @@ Thumbs.db
 /backend/bin/
 /backend/data/
 /backend/tmp/
+# The web app's build, copied in by the root Dockerfile and embedded
+/backend/internal/web/dist/*
+!/backend/internal/web/dist/.gitkeep
 *.test
 *.out
 coverage.*

@@ -354,3 +354,21 @@ func RouteNotFound(w http.ResponseWriter, r *http.Request) {
 func MethodNotAllowed(w http.ResponseWriter, r *http.Request) {
 	WriteError(w, r, http.StatusMethodNotAllowed, ProblemMethodNotAllowed, "")
 }
+
+// SecurityHeaders sets the headers every response carries, whatever proxy is
+// in front: no MIME sniffing, no framing, a referrer only within the origin,
+// and HSTS when the server is reached over HTTPS (hsts).
+func SecurityHeaders(hsts bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+			if hsts {
+				h.Set("Strict-Transport-Security", "max-age=31536000")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}

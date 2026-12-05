@@ -8,6 +8,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -31,6 +32,7 @@ import (
 	"github.com/yorukot/centrum/backend/internal/realtime"
 	"github.com/yorukot/centrum/backend/internal/supervisor"
 	"github.com/yorukot/centrum/backend/internal/team"
+	"github.com/yorukot/centrum/backend/internal/web"
 )
 
 // APIPrefix is the prefix of every public endpoint.
@@ -40,8 +42,10 @@ const APIPrefix = "/api/v1"
 // registered on d.Background but not started.
 func NewHandler(d *app.Deps) http.Handler {
 	r := chi.NewRouter()
-	r.Use(httpapi.RequestID, httpapi.Logger(d.Logger), httpapi.Recoverer)
-	r.NotFound(httpapi.RouteNotFound)
+	https := strings.HasPrefix(strings.ToLower(d.Config.PublicURL), "https://")
+	r.Use(httpapi.RequestID, httpapi.Logger(d.Logger), httpapi.Recoverer, httpapi.SecurityHeaders(https))
+	// Every path outside /api/ is the web app (internal/web).
+	r.NotFound(web.Handler(web.Build(), http.HandlerFunc(httpapi.RouteNotFound)).ServeHTTP)
 	r.MethodNotAllowed(httpapi.MethodNotAllowed)
 
 	authn := auth.NewService(d)

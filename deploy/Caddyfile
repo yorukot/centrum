@@ -1,7 +1,7 @@
 # Centrum edge proxy (used by compose.yaml, which mounts deploy/ as /etc/caddy).
 #
-#   /api/*  -> backend:8080  (Go API, including Server-Sent Events)
-#   else    -> frontend:3000 (SvelteKit adapter-node, serves the SPA shell)
+# Everything goes to centrum:8080, the Go server, which serves the API (with
+# Server-Sent Events) and the web app, and sets the security headers itself.
 #
 # CENTRUM_SITE_ADDRESS (default ":80") is the Caddy site address:
 #   :80                   plain HTTP on every host name (local use, or TLS terminated elsewhere)
@@ -15,59 +15,41 @@
 
 {$CENTRUM_SITE_ADDRESS::80} {
 	# Access log (JSON on stderr). Caddy replaces any client-supplied
-	# X-Forwarded-For with the real client address; the backend believes it
+	# X-Forwarded-For with the real client address; the server believes it
 	# because compose.yaml sets CENTRUM_TRUSTED_PROXIES=private. Behind another
 	# proxy (a CDN, a load balancer), also list that proxy in Caddy's global
-	# trusted_proxies option, or the backend records the proxy's address.
+	# trusted_proxies option, or the server records the proxy's address.
 	log
 
-	header {
-		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
-		X-Frame-Options DENY
-		-Server
-	}
-	# HSTS only when this site is actually served over TLS.
-	@tls protocol https
-	header @tls Strict-Transport-Security "max-age=31536000"
+	header -Server
 
-	# Compress text responses, but never text/event-stream: SSE must reach the
-	# browser event by event.
+	# Compress API responses, but never text/event-stream: SSE must reach the
+	# browser event by event. The web app's files come precompressed and pass
+	# through as they are.
 	encode {
 		zstd
 		gzip
 		match {
-			header Content-Type text/html*
-			header Content-Type text/css*
 			header Content-Type text/plain*
 			header Content-Type text/markdown*
-			header Content-Type text/javascript*
-			header Content-Type application/javascript*
 			header Content-Type application/json*
 			header Content-Type application/problem+json*
-			header Content-Type application/manifest+json*
-			header Content-Type image/svg+xml*
 		}
 	}
 
-	handle /api/* {
-		# Safety net only: the backend enforces CENTRUM_MAX_UPLOAD_BYTES (plus
-		# 64 KiB of multipart overhead) with a proper problem response. Keep this
-		# a little above it.
-		request_body {
-			max_size {$CENTRUM_PROXY_MAX_BODY:101MiB}
-		}
-		reverse_proxy backend:8080 {
-			# Write every chunk immediately: GET /api/v1/events is a long-lived SSE stream.
-			flush_interval -1
-		}
+	# Safety net only: the server enforces CENTRUM_MAX_UPLOAD_BYTES (plus 64 KiB
+	# of multipart overhead) with a proper problem response. Keep this a little
+	# above it.
+	request_body {
+		max_size {$CENTRUM_PROXY_MAX_BODY:101MiB}
 	}
 
-	handle {
-		reverse_proxy frontend:3000
+	reverse_proxy centrum:8080 {
+		# Write every chunk immediately: GET /api/v1/events is a long-lived SSE stream.
+		flush_interval -1
 	}
 
-	# A body over max_size is refused here, before the backend sees it; answer
+	# A body over max_size is refused here, before the server sees it; answer
 	# in the API's RFC 9457 format.
 	handle_errors 413 {
 		header Content-Type application/problem+json
