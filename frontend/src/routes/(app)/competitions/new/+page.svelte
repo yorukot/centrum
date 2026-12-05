@@ -11,6 +11,7 @@
 	import { toast } from '$lib/components/ui/toast';
 	import ImportProgress from '$lib/features/competitions/ImportProgress.svelte';
 	import IntegrationFields from '$lib/features/competitions/IntegrationFields.svelte';
+	import TunnelFields from '$lib/features/competitions/TunnelFields.svelte';
 	import {
 		emptyIntegrationForm,
 		hasNewCredentials,
@@ -18,6 +19,13 @@
 		stripPrefix,
 		toIntegrationInput
 	} from '$lib/features/competitions/integration';
+	import {
+		emptyTunnelConfigForm,
+		fieldMessage,
+		hasRequiredFields,
+		toTunnelConfigInput,
+		type TunnelKind
+	} from '$lib/features/competitions/tunnel';
 	import { useCommands } from '$lib/keyboard';
 	import { app } from '$lib/stores/app.svelte';
 	import { cn } from '$lib/utils';
@@ -32,6 +40,12 @@
 	let integration = $state(emptyIntegrationForm());
 	let syncEnabled = $state(true);
 	let syncInterval = $state<number | null>(app.info?.default_sync_interval_seconds ?? 60);
+	let advancedOpen = $state(false);
+	/** A server tunnel created with the competition (`CreateCompetitionRequest.tunnel`). */
+	let tunnelOn = $state(false);
+	let tunnelName = $state('');
+	let tunnelKind = $state<TunnelKind>('wireguard');
+	let tunnelForm = $state(emptyTunnelConfigForm());
 
 	let busy = $state(false);
 	let errors = $state<Record<string, string>>({});
@@ -58,9 +72,18 @@
 	const credentialsReady = $derived(
 		integration.auth_mode === 'none' || hasNewCredentials(integration)
 	);
-	const canSubmit = $derived(
-		!!name.trim() && (provider === 'manual' || (!!integration.base_url.trim() && credentialsReady))
+	const tunnelReady = $derived(
+		!tunnelOn || (!!tunnelName.trim() && hasRequiredFields(tunnelKind, tunnelForm))
 	);
+	const canSubmit = $derived(
+		!!name.trim() &&
+			(provider === 'manual' || (!!integration.base_url.trim() && credentialsReady && tunnelReady))
+	);
+	/** The tunnel's field errors: `name`, `kind`, and the config's (`conf`, `url`…). */
+	const tunnelErrors = $derived({
+		...stripPrefix(errors, 'tunnel.'),
+		...stripPrefix(errors, 'tunnel.config.')
+	});
 
 	function iso(local: string): string | null {
 		if (!local) return null;
@@ -88,12 +111,20 @@
 							? {
 									sync_enabled: syncEnabled,
 									sync_interval_seconds: syncInterval ?? undefined,
-									integration: toIntegrationInput(integration, 'form')
+									integration: toIntegrationInput(integration, 'form'),
+									tunnel: tunnelOn
+										? {
+												name: tunnelName.trim(),
+												kind: tunnelKind,
+												config: toTunnelConfigInput(tunnelKind, tunnelForm)
+											}
+										: undefined
 								}
 							: { sync_enabled: false })
 					}
 				})
 			);
+			tunnelForm = emptyTunnelConfigForm(); // a secret: not kept once sent
 			await app.refreshCompetitions();
 			app.patchCompetition(competition);
 			app.selectCompetition(competition.id);
@@ -111,6 +142,8 @@
 				errors = { ...all, ...stripPrefix(all, 'integration.') };
 				if (all['integration'] || all['integration.credentials'])
 					errors['credentials'] = all['integration.credentials'] ?? all['integration'] ?? '';
+				// The tunnel's fields are in the Advanced panel.
+				if (Object.keys(all).some((key) => key.startsWith('tunnel.'))) advancedOpen = true;
 			} else formError = e.message;
 		} finally {
 			busy = false;
@@ -244,11 +277,55 @@
 						<h2 class="text-xs font-medium text-faint">Connection</h2>
 						<IntegrationFields
 							bind:form={integration}
+							bind:advancedOpen
 							{errors}
 							{providerError}
 							disabled={busy}
 							idPrefix="new"
-						/>
+						>
+							{#snippet advanced()}
+								<div class="flex items-start gap-4">
+									<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+										<label for="new-tunnel" class="text-xs font-medium text-fg">
+											Reach the CTFd through a tunnel
+										</label>
+										<p class="text-xs text-muted">
+											For a CTFd that answers only inside a VPN, behind an SSH jump host or a proxy.
+											Centrum connects through it to check the connection, then to sync.
+										</p>
+									</div>
+									<Switch id="new-tunnel" bind:checked={tunnelOn} disabled={busy} />
+								</div>
+								{#if tunnelOn}
+									<Field
+										label="Tunnel name"
+										for="new-tunnel-name"
+										error={fieldMessage(tunnelErrors.name, 'Tunnel name')}
+									>
+										<Input
+											id="new-tunnel-name"
+											bind:value={tunnelName}
+											placeholder="Organizer VPN"
+											maxlength={100}
+											autocomplete="off"
+											invalid={!!tunnelErrors.name}
+											disabled={busy}
+										/>
+									</Field>
+									<TunnelFields
+										bind:kind={tunnelKind}
+										bind:form={tunnelForm}
+										errors={tunnelErrors}
+										disabled={busy}
+										idPrefix="new-tunnel"
+									/>
+									<p class="text-xs text-muted">
+										The server uses this config. One config works in one place at a time: give
+										supervisors their own in Settings → Integrations.
+									</p>
+								{/if}
+							{/snippet}
+						</IntegrationFields>
 					</section>
 
 					<section class="flex flex-col gap-4">

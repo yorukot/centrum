@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { ChevronRight, KeyRound, TriangleAlert } from '@lucide/svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Field from '$lib/components/ui/Field.svelte';
@@ -31,6 +32,10 @@
 		providerError?: string | null;
 		disabled?: boolean;
 		idPrefix?: string;
+		/** Whether the Advanced panel is open. */
+		advancedOpen?: boolean;
+		/** More fields at the end of the Advanced panel ("New competition": its tunnel). */
+		advanced?: Snippet;
 	}
 
 	let {
@@ -40,10 +45,10 @@
 		clearCredentials = $bindable(false),
 		providerError = null,
 		disabled = false,
-		idPrefix = 'integration'
+		idPrefix = 'integration',
+		advancedOpen = $bindable(false),
+		advanced
 	}: Props = $props();
-
-	let advanced = $state(false);
 
 	const mode = $derived(AUTH_MODES.find((m) => m.value === form.auth_mode));
 	/** Stored credentials apply only to the auth mode they were saved for. */
@@ -240,13 +245,13 @@
 		<button
 			type="button"
 			class="-ml-1 flex h-7 items-center gap-1.5 self-start rounded-md px-1 text-xs font-medium text-muted focus-ring hover:text-fg"
-			aria-expanded={advanced}
-			onclick={() => (advanced = !advanced)}
+			aria-expanded={advancedOpen}
+			onclick={() => (advancedOpen = !advancedOpen)}
 		>
-			<ChevronRight class={cn('size-3.5 transition-transform', advanced && 'rotate-90')} />
+			<ChevronRight class={cn('size-3.5 transition-transform', advancedOpen && 'rotate-90')} />
 			Advanced
 		</button>
-		{#if advanced}
+		{#if advancedOpen}
 			<div
 				class="mt-2 grid grid-cols-1 gap-4 rounded-md border border-border px-3 py-3 sm:grid-cols-2"
 			>
@@ -281,6 +286,11 @@
 						/>
 					</div>
 				</Field>
+				{#if advanced}
+					<div class="flex flex-col gap-4 border-t border-border pt-4 sm:col-span-2">
+						{@render advanced()}
+					</div>
+				{/if}
 			</div>
 		{/if}
 	</div>

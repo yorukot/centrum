@@ -30,6 +30,7 @@
 		toIntegrationInput
 	} from '$lib/features/competitions/integration';
 	import SyncHistory from '$lib/features/competitions/SyncHistory.svelte';
+	import TunnelsSection from '$lib/features/competitions/TunnelsSection.svelte';
 	import { triggerSync } from '$lib/features/competitions/sync';
 	import { useCommands } from '$lib/keyboard';
 	import { app } from '$lib/stores/app.svelte';
@@ -267,7 +268,7 @@
 
 <SettingsPage
 	title="Integrations"
-	description="Competition providers, credentials and synchronisation. Credentials are encrypted and never shown again."
+	description="Competition providers, tunnels and synchronisation. Credentials and tunnel configs are stored encrypted."
 >
 	{#if !competitionId && app.competitionsError}
 		<div class="rounded-lg border border-border">
@@ -339,6 +340,8 @@
 				</div>
 			{/if}
 
+			<TunnelsSection competition={c} />
+
 			{#if !isProvider}
 				<SettingsSection title="Provider">
 					<div class="flex items-start gap-3 px-4 py-4">
@@ -371,26 +374,31 @@
 							{errors}
 							{providerError}
 							{storedAuthMode}
-							disabled={saving || archived}
+							disabled={saving || archived || !app.isAdmin}
 							idPrefix="settings"
 						/>
 					</div>
 					<div class="flex items-center gap-2 border-t border-border px-4 py-3">
 						<span class="flex-1 text-xs text-faint">
+							{#if !app.isAdmin}
+								Only owners and admins change the connection.
+							{/if}
 							{#if stored}Last changed <RelativeTime date={stored.updated_at} />{/if}
 						</span>
-						<Button size="sm" variant="ghost" disabled={!dirty || saving} onclick={resetForm}>
-							Reset
-						</Button>
-						<Button
-							size="sm"
-							variant="primary"
-							loading={saving}
-							disabled={!dirty || archived}
-							onclick={saveConnection}
-						>
-							Save and verify
-						</Button>
+						{#if app.isAdmin}
+							<Button size="sm" variant="ghost" disabled={!dirty || saving} onclick={resetForm}>
+								Reset
+							</Button>
+							<Button
+								size="sm"
+								variant="primary"
+								loading={saving}
+								disabled={!dirty || archived}
+								onclick={saveConnection}
+							>
+								Save and verify
+							</Button>
+						{/if}
 					</div>
 				</SettingsSection>
 

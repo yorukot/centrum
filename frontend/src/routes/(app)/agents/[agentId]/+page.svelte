@@ -11,6 +11,7 @@
 		Ellipsis,
 		FileText,
 		Flag,
+		GlobeLock,
 		KeyRound,
 		MessageSquareText,
 		Network,
@@ -65,9 +66,11 @@
 		listSupervisorWorkers,
 		type SupervisorMessage
 	} from '$lib/features/agents/supervisors';
+	import { TUNNEL_KIND_LABEL, listTunnels } from '$lib/features/competitions/tunnel';
 	import { useCommands } from '$lib/keyboard/commands.svelte';
 	import { useListNavigation } from '$lib/keyboard/list-navigation.svelte';
 	import { useShortcut } from '$lib/keyboard/shortcuts.svelte';
+	import { app } from '$lib/stores/app.svelte';
 	import { copyText, debounce, formatAbsolute, formatDuration, userAvatarUrl } from '$lib/utils';
 	import { Resource } from '$lib/utils/resource.svelte';
 
@@ -97,6 +100,21 @@
 	);
 	/** A supervisor's active workers. */
 	const workers = new Resource(() => listSupervisorWorkers(agentId));
+	/**
+	 * A supervisor's tunnels: one list request per active competition, kept to this
+	 * supervisor's (an archived competition's tunnels aren't handed to it either).
+	 */
+	const tunnels = new Resource(async () => {
+		const lists = await Promise.all(
+			app.competitions.map(async (competition) => {
+				const items = await listTunnels(competition.id);
+				return items
+					.filter((t) => t.supervisor?.id === agentId)
+					.map((tunnel) => ({ tunnel, competition }));
+			})
+		);
+		return lists.flat();
+	});
 	/** A supervised worker's supervisor (its name, and whether it is archived). */
 	const supervisorOf = new Resource(() => {
 		const id = agent.data?.supervisor_id;
@@ -130,6 +148,7 @@
 		tokens.clear();
 		agentsMd.clear();
 		workers.clear();
+		tunnels.clear();
 		supervisorOf.clear();
 		void agent.reload();
 		void participations.reload();
@@ -141,8 +160,10 @@
 		if (!current || kindDataFor === current.id) return;
 		kindDataFor = current.id;
 		untrack(() => {
-			if (isSupervisor(current)) void workers.reload();
-			else if (current.supervisor_id) void supervisorOf.reload();
+			if (isSupervisor(current)) {
+				void workers.reload();
+				void tunnels.reload();
+			} else if (current.supervisor_id) void supervisorOf.reload();
 		});
 	});
 
@@ -176,7 +197,10 @@
 			realtime.on('supervisor.message.created', (e) => reportPosted(e.data.message)),
 			realtime.onReconnect(() => {
 				void agent.reload({ silent: true });
-				if (supervisor) refreshWorkers();
+				if (supervisor) {
+					refreshWorkers();
+					void tunnels.reload({ silent: true });
+				}
 			})
 		];
 		return () => {
@@ -789,6 +813,48 @@
 						canPost={canInstruct}
 						bind:textarea={threadInput}
 					/>
+				</section>
+
+				<!-- The tunnels it connects on its machine (./centrum vpn up) -->
+				<section class="flex flex-col gap-2">
+					<div class="flex h-7 items-center gap-2">
+						<GlobeLock class="size-4 text-faint" />
+						<h2 class="text-sm font-medium text-fg">Tunnels</h2>
+						<span class="text-xs text-faint">connected on its machine with ./centrum vpn up</span>
+					</div>
+					<div class="overflow-hidden rounded-lg border border-border">
+						{#if tunnels.loading && !tunnels.data}
+							<SkeletonList rows={1} />
+						{:else if tunnels.error && !tunnels.data}
+							<LoadError
+								error={tunnels.error}
+								what="tunnels"
+								size="sm"
+								onRetry={() => void tunnels.reload()}
+							/>
+						{:else if tunnels.data?.length === 0}
+							<p class="flex min-h-9 items-center px-4 py-2 text-xs text-faint">
+								None. Owners and admins assign a competition's tunnels in Settings → Integrations.
+							</p>
+						{:else if tunnels.data}
+							<div class="divide-y divide-border">
+								{#each tunnels.data as { tunnel, competition } (tunnel.id)}
+									<a
+										href="/settings/integrations?competition={competition.id}"
+										class="flex h-9 items-center gap-2.5 px-4 text-sm focus-ring-inset hover:bg-surface-hover"
+									>
+										<span class="truncate font-medium text-fg">{tunnel.name}</span>
+										<Badge variant="outline">{TUNNEL_KIND_LABEL[tunnel.kind]}</Badge>
+										<span class="truncate text-xs text-faint">{competition.name}</span>
+										<span class="flex-1"></span>
+										<span class="hidden truncate font-mono text-xs text-muted sm:block">
+											{tunnel.summary.endpoint}
+										</span>
+									</a>
+								{/each}
+							</div>
+						{/if}
+					</div>
 				</section>
 			{:else}
 				<!-- Participations -->
