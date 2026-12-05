@@ -48,10 +48,15 @@ type Principal struct {
 	AgentTeamID  uuid.UUID
 	AgentOwnerID uuid.UUID
 	TokenID      uuid.UUID
+	// AgentKind is worker or supervisor.
+	AgentKind domain.AgentKind
 }
 
 func (p *Principal) IsHuman() bool { return p != nil && p.Kind == PrincipalHuman }
 func (p *Principal) IsAgent() bool { return p != nil && p.Kind == PrincipalAgent }
+
+// IsSupervisor: an agent token of a supervisor.
+func (p *Principal) IsSupervisor() bool { return p.IsAgent() && p.AgentKind == domain.AgentSupervisor }
 
 // InTeam reports whether the principal may access resources of teamID.
 func (p *Principal) InTeam(teamID uuid.UUID) bool {

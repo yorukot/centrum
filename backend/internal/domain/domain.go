@@ -191,6 +191,46 @@ func IsActiveParticipant(status ReportedStatus, leftAt *time.Time, f Freshness) 
 	return leftAt == nil && status == StatusWorking && f == FreshnessRecent
 }
 
+// AgentKind: a worker works on challenges; a supervisor launches and
+// watches workers on its user's machine and is never assigned
+// (docs/src/content/docs/agents/supervisor.md).
+type AgentKind string
+
+const (
+	AgentWorker     AgentKind = "worker"
+	AgentSupervisor AgentKind = "supervisor"
+)
+
+// PanesPerWindow is the most workers the helper puts in one tmux window; a
+// challenge with more of a supervisor's workers gets more windows. The
+// server only reports it (Fleet.max_workers_per_window).
+const PanesPerWindow = 8
+
+// MaxWorkersPerSupervisor caps a supervisor's active workers when workers
+// are added (422 fleet-full): a supervisor that adds workers in a loop
+// cannot start more processes than this on its user's machine.
+const MaxWorkersPerSupervisor = 50
+
+// HealthState is a worker's process as its supervisor reports it.
+type HealthState string
+
+const (
+	HealthStarting HealthState = "starting"
+	HealthRunning  HealthState = "running"
+	HealthWaiting  HealthState = "waiting"
+	HealthStuck    HealthState = "stuck"
+	HealthCrashed  HealthState = "crashed"
+	HealthStopped  HealthState = "stopped"
+)
+
+func (s HealthState) Valid() bool {
+	switch s {
+	case HealthStarting, HealthRunning, HealthWaiting, HealthStuck, HealthCrashed, HealthStopped:
+		return true
+	}
+	return false
+}
+
 // MessageKind is the lightweight message category.
 type MessageKind string
 

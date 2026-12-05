@@ -14,23 +14,28 @@ import (
 
 const agentCreate = `-- name: AgentCreate :one
 
-INSERT INTO agents (id, team_id, owner_user_id, name, harness, model, description, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $8::timestamptz)
-RETURNING id, team_id, owner_user_id, name, harness, model, description, last_seen_at, created_at, updated_at, archived_at, assigned_challenge_id, assigned_at, assigned_by_user_id, checkin_challenge_id, checkin_at, checkin_state
+INSERT INTO agents (id, team_id, owner_user_id, name, harness, model, description, kind, supervisor_id, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text, $9::uuid,
+        $10::timestamptz, $10::timestamptz)
+RETURNING id, team_id, owner_user_id, name, harness, model, description, last_seen_at, created_at, updated_at, archived_at, assigned_challenge_id, assigned_at, assigned_by_user_id, checkin_challenge_id, checkin_at, checkin_state, kind, supervisor_id, health_state, health_note, health_at, fleet_cursor
 `
 
 type AgentCreateParams struct {
-	ID          uuid.UUID
-	TeamID      uuid.UUID
-	OwnerUserID uuid.UUID
-	Name        string
-	Harness     *string
-	Model       *string
-	Description string
-	Now         time.Time
+	ID           uuid.UUID
+	TeamID       uuid.UUID
+	OwnerUserID  uuid.UUID
+	Name         string
+	Harness      *string
+	Model        *string
+	Description  string
+	Kind         string
+	SupervisorID *uuid.UUID
+	Now          time.Time
 }
 
 // Owned by internal/agent. Query names are prefixed with "Agent".
+// kind is 'worker' or 'supervisor'; supervisor_id is set for a supervisor's
+// workers only (see (docs/src/content/docs/agents/supervisor.md)).
 func (q *Queries) AgentCreate(ctx context.Context, arg AgentCreateParams) (Agent, error) {
 	row := q.db.QueryRow(ctx, agentCreate,
 		arg.ID,
@@ -40,6 +45,8 @@ func (q *Queries) AgentCreate(ctx context.Context, arg AgentCreateParams) (Agent
 		arg.Harness,
 		arg.Model,
 		arg.Description,
+		arg.Kind,
+		arg.SupervisorID,
 		arg.Now,
 	)
 	var i Agent
@@ -61,12 +68,18 @@ func (q *Queries) AgentCreate(ctx context.Context, arg AgentCreateParams) (Agent
 		&i.CheckinChallengeID,
 		&i.CheckinAt,
 		&i.CheckinState,
+		&i.Kind,
+		&i.SupervisorID,
+		&i.HealthState,
+		&i.HealthNote,
+		&i.HealthAt,
+		&i.FleetCursor,
 	)
 	return i, err
 }
 
 const agentGetDetail = `-- name: AgentGetDetail :one
-SELECT agents.id, agents.team_id, agents.owner_user_id, agents.name, agents.harness, agents.model, agents.description, agents.last_seen_at, agents.created_at, agents.updated_at, agents.archived_at, agents.assigned_challenge_id, agents.assigned_at, agents.assigned_by_user_id, agents.checkin_challenge_id, agents.checkin_at, agents.checkin_state,
+SELECT agents.id, agents.team_id, agents.owner_user_id, agents.name, agents.harness, agents.model, agents.description, agents.last_seen_at, agents.created_at, agents.updated_at, agents.archived_at, agents.assigned_challenge_id, agents.assigned_at, agents.assigned_by_user_id, agents.checkin_challenge_id, agents.checkin_at, agents.checkin_state, agents.kind, agents.supervisor_id, agents.health_state, agents.health_note, agents.health_at, agents.fleet_cursor,
        u.display_name AS owner_display_name,
        t.name AS team_name,
        (SELECT count(*) FROM challenge_participants p
@@ -77,13 +90,20 @@ SELECT agents.id, agents.team_id, agents.owner_user_id, agents.name, agents.harn
        ac.name AS assigned_challenge_name,
        ac.competition_id AS assigned_competition_id,
        aco.name AS assigned_competition_name,
-       abu.display_name AS assigned_by_display_name
+       abu.display_name AS assigned_by_display_name,
+       (SELECT count(*) FROM agents w
+         WHERE w.supervisor_id = agents.id AND w.archived_at IS NULL) AS fleet_worker_count,
+       lr.created_at AS fleet_last_report_at
 FROM agents
 JOIN users u ON u.id = agents.owner_user_id
 JOIN teams t ON t.id = agents.team_id
 LEFT JOIN challenges ac ON ac.id = agents.assigned_challenge_id
 LEFT JOIN competitions aco ON aco.id = ac.competition_id
 LEFT JOIN users abu ON abu.id = agents.assigned_by_user_id
+LEFT JOIN supervisor_messages lr ON lr.id = (
+    SELECT m.id FROM supervisor_messages m
+    WHERE m.supervisor_id = agents.id AND m.sender_user_id IS NULL
+    ORDER BY m.seq DESC LIMIT 1)
 WHERE agents.id = $1
 `
 
@@ -97,10 +117,13 @@ type AgentGetDetailRow struct {
 	AssignedCompetitionID     *uuid.UUID
 	AssignedCompetitionName   *string
 	AssignedByDisplayName     *string
+	FleetWorkerCount          int64
+	FleetLastReportAt         *time.Time
 }
 
 // An agent with everything api.Agent needs (assigned_* describe the current
-// assignment; NULL when there is none).
+// assignment; NULL when there is none; fleet_* are for supervisors).
+// lr: a supervisor's latest report.
 func (q *Queries) AgentGetDetail(ctx context.Context, id uuid.UUID) (AgentGetDetailRow, error) {
 	row := q.db.QueryRow(ctx, agentGetDetail, id)
 	var i AgentGetDetailRow
@@ -122,6 +145,12 @@ func (q *Queries) AgentGetDetail(ctx context.Context, id uuid.UUID) (AgentGetDet
 		&i.Agent.CheckinChallengeID,
 		&i.Agent.CheckinAt,
 		&i.Agent.CheckinState,
+		&i.Agent.Kind,
+		&i.Agent.SupervisorID,
+		&i.Agent.HealthState,
+		&i.Agent.HealthNote,
+		&i.Agent.HealthAt,
+		&i.Agent.FleetCursor,
 		&i.OwnerDisplayName,
 		&i.TeamName,
 		&i.CurrentParticipationCount,
@@ -130,6 +159,8 @@ func (q *Queries) AgentGetDetail(ctx context.Context, id uuid.UUID) (AgentGetDet
 		&i.AssignedCompetitionID,
 		&i.AssignedCompetitionName,
 		&i.AssignedByDisplayName,
+		&i.FleetWorkerCount,
+		&i.FleetLastReportAt,
 	)
 	return i, err
 }
@@ -168,7 +199,7 @@ func (q *Queries) AgentLeaveAllParticipations(ctx context.Context, arg AgentLeav
 }
 
 const agentList = `-- name: AgentList :many
-SELECT agents.id, agents.team_id, agents.owner_user_id, agents.name, agents.harness, agents.model, agents.description, agents.last_seen_at, agents.created_at, agents.updated_at, agents.archived_at, agents.assigned_challenge_id, agents.assigned_at, agents.assigned_by_user_id, agents.checkin_challenge_id, agents.checkin_at, agents.checkin_state,
+SELECT agents.id, agents.team_id, agents.owner_user_id, agents.name, agents.harness, agents.model, agents.description, agents.last_seen_at, agents.created_at, agents.updated_at, agents.archived_at, agents.assigned_challenge_id, agents.assigned_at, agents.assigned_by_user_id, agents.checkin_challenge_id, agents.checkin_at, agents.checkin_state, agents.kind, agents.supervisor_id, agents.health_state, agents.health_note, agents.health_at, agents.fleet_cursor,
        u.display_name AS owner_display_name,
        (SELECT count(*) FROM challenge_participants p
          WHERE p.agent_id = agents.id AND p.left_at IS NULL) AS current_participation_count,
@@ -178,21 +209,30 @@ SELECT agents.id, agents.team_id, agents.owner_user_id, agents.name, agents.harn
        ac.name AS assigned_challenge_name,
        ac.competition_id AS assigned_competition_id,
        aco.name AS assigned_competition_name,
-       abu.display_name AS assigned_by_display_name
+       abu.display_name AS assigned_by_display_name,
+       (SELECT count(*) FROM agents w
+         WHERE w.supervisor_id = agents.id AND w.archived_at IS NULL) AS fleet_worker_count,
+       lr.created_at AS fleet_last_report_at
 FROM agents
 JOIN users u ON u.id = agents.owner_user_id
 LEFT JOIN challenges ac ON ac.id = agents.assigned_challenge_id
 LEFT JOIN competitions aco ON aco.id = ac.competition_id
 LEFT JOIN users abu ON abu.id = agents.assigned_by_user_id
+LEFT JOIN supervisor_messages lr ON lr.id = (
+    SELECT m.id FROM supervisor_messages m
+    WHERE m.supervisor_id = agents.id AND m.sender_user_id IS NULL
+    ORDER BY m.seq DESC LIMIT 1)
 WHERE agents.team_id = $1
   AND ($2::uuid IS NULL OR agents.owner_user_id = $2::uuid)
-  AND ($3::boolean OR agents.archived_at IS NULL)
+  AND ($3::uuid IS NULL OR agents.supervisor_id = $3::uuid)
+  AND ($4::boolean OR agents.archived_at IS NULL)
 ORDER BY lower(agents.name), agents.created_at, agents.id
 `
 
 type AgentListParams struct {
 	TeamID          uuid.UUID
 	OwnerUserID     *uuid.UUID
+	SupervisorID    *uuid.UUID
 	IncludeArchived bool
 }
 
@@ -205,10 +245,18 @@ type AgentListRow struct {
 	AssignedCompetitionID     *uuid.UUID
 	AssignedCompetitionName   *string
 	AssignedByDisplayName     *string
+	FleetWorkerCount          int64
+	FleetLastReportAt         *time.Time
 }
 
+// lr: a supervisor's latest report.
 func (q *Queries) AgentList(ctx context.Context, arg AgentListParams) ([]AgentListRow, error) {
-	rows, err := q.db.Query(ctx, agentList, arg.TeamID, arg.OwnerUserID, arg.IncludeArchived)
+	rows, err := q.db.Query(ctx, agentList,
+		arg.TeamID,
+		arg.OwnerUserID,
+		arg.SupervisorID,
+		arg.IncludeArchived,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -234,6 +282,12 @@ func (q *Queries) AgentList(ctx context.Context, arg AgentListParams) ([]AgentLi
 			&i.Agent.CheckinChallengeID,
 			&i.Agent.CheckinAt,
 			&i.Agent.CheckinState,
+			&i.Agent.Kind,
+			&i.Agent.SupervisorID,
+			&i.Agent.HealthState,
+			&i.Agent.HealthNote,
+			&i.Agent.HealthAt,
+			&i.Agent.FleetCursor,
 			&i.OwnerDisplayName,
 			&i.CurrentParticipationCount,
 			&i.ActiveTokenCount,
@@ -241,6 +295,8 @@ func (q *Queries) AgentList(ctx context.Context, arg AgentListParams) ([]AgentLi
 			&i.AssignedCompetitionID,
 			&i.AssignedCompetitionName,
 			&i.AssignedByDisplayName,
+			&i.FleetWorkerCount,
+			&i.FleetLastReportAt,
 		); err != nil {
 			return nil, err
 		}
@@ -253,7 +309,7 @@ func (q *Queries) AgentList(ctx context.Context, arg AgentListParams) ([]AgentLi
 }
 
 const agentLock = `-- name: AgentLock :one
-SELECT id, team_id, owner_user_id, name, harness, model, description, last_seen_at, created_at, updated_at, archived_at, assigned_challenge_id, assigned_at, assigned_by_user_id, checkin_challenge_id, checkin_at, checkin_state FROM agents WHERE id = $1 FOR UPDATE
+SELECT id, team_id, owner_user_id, name, harness, model, description, last_seen_at, created_at, updated_at, archived_at, assigned_challenge_id, assigned_at, assigned_by_user_id, checkin_challenge_id, checkin_at, checkin_state, kind, supervisor_id, health_state, health_note, health_at, fleet_cursor FROM agents WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) AgentLock(ctx context.Context, id uuid.UUID) (Agent, error) {
@@ -277,6 +333,12 @@ func (q *Queries) AgentLock(ctx context.Context, id uuid.UUID) (Agent, error) {
 		&i.CheckinChallengeID,
 		&i.CheckinAt,
 		&i.CheckinState,
+		&i.Kind,
+		&i.SupervisorID,
+		&i.HealthState,
+		&i.HealthNote,
+		&i.HealthAt,
+		&i.FleetCursor,
 	)
 	return i, err
 }

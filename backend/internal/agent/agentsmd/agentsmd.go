@@ -2,9 +2,11 @@
 // (from the canonical template integrations/AGENTS.md.tmpl, Go
 // text/template), centrum.env (the credentials; EnvFile) and the `centrum`
 // helper script (integrations/scripts/centrum.sh, served publicly at
-// GET /api/v1/cli/centrum). The template and the script are embedded here as
-// copies kept in sync by `go generate` (TestEmbeddedTemplateInSync and
-// TestEmbeddedScriptInSync fail when the copies differ).
+// GET /api/v1/cli/centrum). A supervisor gets its own manual instead
+// (integrations/SUPERVISOR.md.tmpl, RenderSupervisor), and a supervisor's
+// worker a variant of AGENTS.md (Data.Supervised). The templates and the
+// script are embedded here as copies kept in sync by `go generate`
+// (TestEmbedded*InSync fail when the copies differ).
 //
 // AGENTS.md is self-contained: a render with credentials (Data.Setup set: at
 // token creation, and GET agents-md while the newest active token's encrypted
@@ -16,6 +18,7 @@
 package agentsmd
 
 //go:generate cp ../../../../integrations/AGENTS.md.tmpl AGENTS.md.tmpl
+//go:generate cp ../../../../integrations/SUPERVISOR.md.tmpl SUPERVISOR.md.tmpl
 //go:generate cp ../../../../integrations/scripts/centrum.sh centrum.sh
 
 import (
@@ -53,6 +56,10 @@ type Data struct {
 	// none). Render appends it verbatim under InstructionsHeading, after the
 	// template.
 	Instructions *string
+	// Supervised selects the variant for a supervisor's worker: its
+	// supervisor writes the folder and centrum.env, so Setup is skipped
+	// (Setup must be nil) and the agent is told a supervisor runs it.
+	Supervised bool
 }
 
 // InstructionsHeading starts the section holding the owner's default prompt.
@@ -98,6 +105,39 @@ func AgentDir(name, id string) string {
 	return name
 }
 
+// ChallengeDir is the base of a challenge's folder in a supervisor's folder
+// (and of its tmux windows' names): the name in lower case with every run of
+// characters other than a-z0-9 replaced by "-", trimmed of "-", at most 60
+// bytes; the ID's first 8 characters when nothing is left. Challenges whose
+// bases clash get "-2", "-3" (package supervisor).
+func ChallengeDir(name, id string) string {
+	const maxLen = 60
+	var sb strings.Builder
+	dash := false
+	for _, c := range strings.ToLower(name) {
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			if dash && sb.Len() > 0 {
+				sb.WriteByte('-')
+			}
+			dash = false
+			sb.WriteRune(c)
+			continue
+		}
+		dash = true
+	}
+	dir := sb.String()
+	if len(dir) > maxLen {
+		dir = strings.TrimRight(dir[:maxLen], "-")
+	}
+	if dir == "" {
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		return id
+	}
+	return dir
+}
+
 // Assignment describes the assigned challenge in the identity block.
 type Assignment struct {
 	ChallengeID     string
@@ -108,22 +148,38 @@ type Assignment struct {
 //go:embed AGENTS.md.tmpl
 var templateText string
 
+//go:embed SUPERVISOR.md.tmpl
+var supervisorText string
+
 // Script is the `centrum` helper (integrations/scripts/centrum.sh). It
 // contains no secrets.
 //
 //go:embed centrum.sh
 var Script string
 
-var tmpl = template.Must(template.New(Filename).
-	Option("missingkey=error").
-	Funcs(template.FuncMap{"humanDuration": HumanDuration}).
-	Parse(templateText))
+var (
+	tmpl           = parse(Filename, templateText)
+	supervisorTmpl = parse("SUPERVISOR.md", supervisorText)
+)
+
+func parse(name, text string) *template.Template {
+	return template.Must(template.New(name).
+		Option("missingkey=error").
+		Funcs(template.FuncMap{"humanDuration": HumanDuration}).
+		Parse(text))
+}
 
 // Render executes the template, then appends the user's instructions (the
 // owner's default prompt, verbatim) when d.Instructions is set.
-func Render(d Data) (string, error) {
+func Render(d Data) (string, error) { return render(tmpl, d) }
+
+// RenderSupervisor renders a supervisor's manual (its AGENTS.md); d.Assignment
+// and d.Supervised are unused. d.Instructions is appended as in Render.
+func RenderSupervisor(d Data) (string, error) { return render(supervisorTmpl, d) }
+
+func render(t *template.Template, d Data) (string, error) {
 	var sb strings.Builder
-	if err := tmpl.Execute(&sb, d); err != nil {
+	if err := t.Execute(&sb, d); err != nil {
 		return "", fmt.Errorf("agentsmd: render: %w", err)
 	}
 	if d.Instructions != nil {

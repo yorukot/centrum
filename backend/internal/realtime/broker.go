@@ -34,6 +34,8 @@ const (
 	TypeAgentAssigned        EventType = "agent.assigned"
 	TypeFlagCreated          EventType = "flag.created"
 	TypeFlagUpdated          EventType = "flag.updated"
+	TypeAgentUpdated         EventType = "agent.updated"
+	TypeSupervisorMessage    EventType = "supervisor.message.created"
 )
 
 // Event is one realtime event; it serialises as the RealtimeEvent schema.

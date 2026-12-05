@@ -57,7 +57,9 @@ const (
 // NoAssignmentHint is the detail of the 409 no-assignment problem.
 const NoAssignmentHint = "No challenge is assigned to you: ask your user to assign you a challenge in Centrum, then check in again."
 
-// Register mounts the agent layer (agents only; humans get 403 agent-only).
+// Register mounts the agent layer (workers' tokens only; humans get 403
+// agent-only, supervisors 403 agent-forbidden) and the supervisor layer
+// (/me/fleet/..., fleet.go: supervisors' tokens only).
 func Register(rt httpapi.Routers, d *app.Deps) {
 	h := &handler{d: d, flagLimit: newFlagLimiter(d.Config.FlagRateLimit)}
 	rt.Agent.Post("/me/checkin", h.checkin)             // checkIn
@@ -70,6 +72,7 @@ func Register(rt httpapi.Routers, d *app.Deps) {
 	rt.Agent.Get("/me/files/{fileRef}", h.downloadFile) // downloadMyFile
 	rt.Agent.Get("/me/flags", h.flagsList)              // listMyFlags
 	rt.Agent.Post("/me/flags", h.proposeFlag)           // proposeMyFlag
+	registerFleet(rt.Supervisor, h)                     // /me/fleet/... (fleet.go)
 }
 
 type handler struct {

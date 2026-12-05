@@ -26,7 +26,7 @@ func Register(rt httpapi.Routers, d *app.Deps) {
 	rt.Public.Post("/auth/register", s.register)
 	rt.Public.Post("/auth/login", s.login)
 	rt.Public.Post("/auth/logout", s.logout)
-	rt.Any.Get("/me", s.me)
+	rt.AnyKind.Get("/me", s.me) // workers and supervisors too
 	d.Background.Add("session-cleanup", s.cleanupSessions)
 }
 
@@ -254,6 +254,10 @@ func (s *Service) agentMe(ctx context.Context, agentID uuid.UUID) (api.Me, error
 		CreatedAt:                 a.CreatedAt,
 		UpdatedAt:                 a.UpdatedAt,
 		ArchivedAt:                a.ArchivedAt,
+		Kind:                      domain.AgentKind(a.Kind),
+		SupervisorID:              a.SupervisorID,
+		Health:                    api.HealthOf(a.HealthState, a.HealthNote, a.HealthAt),
+		Fleet:                     api.FleetOf(a.Kind, row.FleetWorkerCount, row.FleetLastReportAt),
 	}
 	if agent.Assignment, err = assignment.Load(ctx, s.d.Queries, a.ID); err != nil {
 		return api.Me{}, err

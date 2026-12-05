@@ -42,6 +42,12 @@ type Agent struct {
 	CheckinChallengeID  *uuid.UUID
 	CheckinAt           *time.Time
 	CheckinState        json.RawMessage
+	Kind                string
+	SupervisorID        *uuid.UUID
+	HealthState         *string
+	HealthNote          *string
+	HealthAt            *time.Time
+	FleetCursor         int64
 }
 
 type AgentToken struct {
@@ -250,6 +256,17 @@ type Session struct {
 	CreatedAt  time.Time
 	LastSeenAt time.Time
 	ExpiresAt  time.Time
+}
+
+type SupervisorMessage struct {
+	ID             uuid.UUID
+	TeamID         uuid.UUID
+	SupervisorID   uuid.UUID
+	Seq            int64
+	SenderUserID   *uuid.UUID
+	Content        string
+	IdempotencyKey *string
+	CreatedAt      time.Time
 }
 
 type Team struct {

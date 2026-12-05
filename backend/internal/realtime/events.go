@@ -99,3 +99,15 @@ func FlagUpdated(teamID, competitionID, challengeID uuid.UUID, f api.Flag) Event
 	return Event{Type: TypeFlagUpdated, TeamID: teamID, CompetitionID: &competitionID, ChallengeID: &challengeID,
 		Data: api.FlagEventData{Flag: f}}
 }
+
+// AgentUpdated: an agent was created through a supervisor, renamed,
+// archived or restored, or its health changed (not for last_seen_at or
+// assignments).
+func AgentUpdated(teamID uuid.UUID, a api.Agent) Event {
+	return Event{Type: TypeAgentUpdated, TeamID: teamID, Data: api.AgentUpdatedData{Agent: a}}
+}
+
+// SupervisorMessageCreated: an instruction or a report in a supervisor's thread.
+func SupervisorMessageCreated(teamID uuid.UUID, m api.SupervisorMessage) Event {
+	return Event{Type: TypeSupervisorMessage, TeamID: teamID, Data: api.SupervisorMessageEventData{Message: m}}
+}

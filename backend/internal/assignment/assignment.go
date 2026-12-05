@@ -1,7 +1,8 @@
 // Package assignment implements agent assignments: a human assigns an agent
 // to one challenge (PUT/DELETE /agents/{agentId}/assignment, web only; agent
-// creation with assign_challenge_id). The agent sees it in GET /me and the
-// agent layer (/me/...) works on it.
+// creation with assign_challenge_id), or a supervisor assigns one of its
+// workers (/me/fleet/...; package supervisor). The agent sees it in GET /me
+// and the agent layer (/me/...) works on it. Supervisors are never assigned.
 //
 // Storage: agents.assigned_challenge_id is the workspace primary of the
 // target at assignment time (a merged target resolves to its primary).
@@ -37,6 +38,8 @@ var (
 	ErrUnknownChallenge = errors.New("assignment: unknown challenge")
 	// ErrArchived: archived agents cannot be assigned.
 	ErrArchived = errors.New("assignment: agent archived")
+	// ErrSupervisor: supervisors are never assigned.
+	ErrSupervisor = errors.New("assignment: agent is a supervisor")
 )
 
 // Reasons of agent.unassigned.
@@ -46,16 +49,31 @@ const (
 	ReasonArchived   = "archived"
 )
 
-// Change is an assignment change made by a human.
+// Change is an assignment change made by a human (ByUserID) or by the
+// agent's supervisor (ByAgentID set: the supervisor is the activities' actor
+// and assigned_by_user_id stays NULL).
 type Change struct {
 	AgentID uuid.UUID
 	TeamID  uuid.UUID
 	// ChallengeID is the target (any challenge of the team; nil unassigns).
 	ChallengeID *uuid.UUID
 	ByUserID    uuid.UUID
+	ByAgentID   *uuid.UUID
 	// Before runs first inside the transaction (agent creation inserts the
 	// agent there); it must be safe to run again on a retry.
 	Before func(ctx context.Context, q *store.Queries) error
+	// After runs last inside the transaction when the assignment changed,
+	// with the agent as locked before the change; it must be safe to run
+	// again on a retry. Lock no challenge row in it (they come first in the
+	// lock order).
+	After func(ctx context.Context, q *store.Queries, agent store.Agent, res Result) error
+}
+
+func (c Change) actor() activity.Actor {
+	if c.ByAgentID != nil {
+		return activity.Agent(*c.ByAgentID)
+	}
+	return activity.Human(c.ByUserID)
 }
 
 // Result is the outcome of Set.
@@ -149,6 +167,12 @@ func trySet(ctx context.Context, d *app.Deps, c Change) (Result, error) {
 			}
 			return ErrArchived
 		}
+		if domain.AgentKind(agent.Kind) == domain.AgentSupervisor {
+			if target == nil {
+				return nil // never assigned
+			}
+			return ErrSupervisor
+		}
 		res.Previous = agent.AssignedChallengeID
 		if target != nil {
 			res.Current = &target.WorkspaceID
@@ -162,19 +186,24 @@ func trySet(ctx context.Context, d *app.Deps, c Change) (Result, error) {
 		}
 		now := d.Activity.Now()
 		params := store.AssignmentSetParams{ID: c.AgentID, Now: now}
+		actor := c.actor()
 		if target != nil {
-			params.ChallengeID, params.AssignedAt, params.AssignedByUserID = &target.WorkspaceID, &now, &c.ByUserID
+			params.ChallengeID, params.AssignedAt, params.AssignedByUserID = &target.WorkspaceID, &now, actor.UserID
 		}
 		if err := q.AssignmentSet(ctx, params); err != nil {
 			return fmt.Errorf("assignment: set: %w", err)
 		}
 		res.Changed = true
+		if c.After != nil {
+			if err := c.After(ctx, q, agent, res); err != nil {
+				return err
+			}
+		}
 		// Same workspace (the stored challenge was merged into the target):
 		// the stored ID is refreshed, nothing happened for the activity log.
 		if oldPrimary != nil && target != nil && *oldPrimary == target.WorkspaceID {
 			return nil
 		}
-		actor := activity.Actor{Kind: domain.ActorHuman, UserID: &c.ByUserID}
 		if oldPrimary != nil {
 			reason := ReasonUnassigned
 			if target != nil {
@@ -205,10 +234,10 @@ func trySet(ctx context.Context, d *app.Deps, c Change) (Result, error) {
 }
 
 // ClearForArchive clears the assignment of agent (locked FOR UPDATE by the
-// caller, inside its transaction) because it is being archived, and records
-// agent.unassigned without touching the challenge row (the agent row is
-// locked already, and challenge rows come first in the lock order).
-func ClearForArchive(ctx context.Context, d *app.Deps, q *store.Queries, agent store.Agent, by uuid.UUID, now time.Time) (Result, error) {
+// caller, inside its transaction) because it is being archived by actor, and
+// records agent.unassigned without touching the challenge row (the agent row
+// is locked already, and challenge rows come first in the lock order).
+func ClearForArchive(ctx context.Context, d *app.Deps, q *store.Queries, agent store.Agent, actor activity.Actor, now time.Time) (Result, error) {
 	if agent.AssignedChallengeID == nil {
 		return Result{}, nil
 	}
@@ -221,7 +250,7 @@ func ClearForArchive(ctx context.Context, d *app.Deps, q *store.Queries, agent s
 	}
 	if _, err := d.Activity.Record(ctx, q, activity.Entry{
 		TeamID: agent.TeamID, CompetitionID: &t.CompetitionID, ChallengeID: &t.WorkspaceID,
-		Actor: activity.Actor{Kind: domain.ActorHuman, UserID: &by}, Kind: domain.ActivityAgentUnassigned,
+		Actor: actor, Kind: domain.ActivityAgentUnassigned,
 		Data: map[string]any{"agent_id": agent.ID, "agent_name": agent.Name, "reason": ReasonArchived,
 			"next_challenge_id": nil},
 		SkipTouch: true, At: now,
@@ -229,6 +258,63 @@ func ClearForArchive(ctx context.Context, d *app.Deps, q *store.Queries, agent s
 		return Result{}, err
 	}
 	return Result{Previous: agent.AssignedChallengeID, CompetitionID: &t.CompetitionID, Changed: true}, nil
+}
+
+// Target is an assignment target locked by LockTargets.
+type Target struct {
+	WorkspaceID   uuid.UUID
+	CompetitionID uuid.UUID
+}
+
+// LockTargets resolves challenge IDs of teamID to their workspaces and locks
+// them, inside the caller's transaction, for AssignNew; the result is keyed
+// by the given IDs. Call it before locking any agent row. ErrUnknownChallenge
+// when one is not a challenge of the team; workspace.ErrChanged when one was
+// merged meanwhile (retry the transaction).
+func LockTargets(ctx context.Context, q *store.Queries, teamID uuid.UUID, challengeIDs []uuid.UUID) (map[uuid.UUID]Target, error) {
+	out := make(map[uuid.UUID]Target, len(challengeIDs))
+	ids := make([]uuid.UUID, 0, len(challengeIDs))
+	for _, id := range challengeIDs {
+		t, err := q.AssignmentGetTarget(ctx, id)
+		if db.IsNoRows(err) || (err == nil && t.TeamID != teamID) {
+			return nil, ErrUnknownChallenge
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[id] = Target{WorkspaceID: t.WorkspaceID, CompetitionID: t.CompetitionID}
+		ids = append(ids, t.WorkspaceID)
+	}
+	locked, err := workspace.LockChallenges(ctx, q, ids, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if locked[id].MergedIntoID != nil {
+			return nil, workspace.ErrChanged
+		}
+	}
+	return out, nil
+}
+
+// AssignNew assigns an agent the caller has just created in its transaction
+// to a target locked by LockTargets, and records agent.assigned. Call
+// Publish after the commit.
+func AssignNew(ctx context.Context, d *app.Deps, q *store.Queries, teamID uuid.UUID, agentID uuid.UUID, agentName string,
+	t Target, actor activity.Actor, now time.Time) (Result, error) {
+	if err := q.AssignmentSet(ctx, store.AssignmentSetParams{
+		ID: agentID, Now: now, ChallengeID: &t.WorkspaceID, AssignedAt: &now, AssignedByUserID: actor.UserID,
+	}); err != nil {
+		return Result{}, fmt.Errorf("assignment: set: %w", err)
+	}
+	if _, err := d.Activity.Record(ctx, q, activity.Entry{
+		TeamID: teamID, CompetitionID: &t.CompetitionID, ChallengeID: &t.WorkspaceID, Actor: actor,
+		Kind: domain.ActivityAgentAssigned, At: now,
+		Data: map[string]any{"agent_id": agentID, "agent_name": agentName, "previous_challenge_id": nil},
+	}); err != nil {
+		return Result{}, err
+	}
+	return Result{Current: &t.WorkspaceID, CompetitionID: &t.CompetitionID, Changed: true}, nil
 }
 
 // Publish publishes agent.assigned for a changed assignment (after commit).

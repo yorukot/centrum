@@ -57,6 +57,7 @@ run = """
 changed=$(git status --porcelain -- 'backend/internal/store/*.go' \
   frontend/src/lib/api/schema.d.ts \
   backend/internal/agent/agentsmd/AGENTS.md.tmpl \
+  backend/internal/agent/agentsmd/SUPERVISOR.md.tmpl \
   backend/internal/agent/agentsmd/centrum.sh)
 if [ -n "$changed" ]; then
   echo "Generated files are out of date. Run 'mise run gen' and commit the result:"

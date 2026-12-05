@@ -138,6 +138,7 @@ func (s *Service) AuthenticateAgentToken(ctx context.Context, token string) (*ht
 		AgentTeamID:  row.TeamID,
 		AgentOwnerID: row.OwnerUserID,
 		TokenID:      row.TokenID,
+		AgentKind:    domain.AgentKind(row.AgentKind),
 	}, nil
 }
 

@@ -20,6 +20,7 @@ const (
 	ProblemForbidden            = "forbidden"              // 403
 	ProblemAgentForbidden       = "agent-forbidden"        // 403
 	ProblemAgentOnly            = "agent-only"             // 403
+	ProblemSupervisorOnly       = "supervisor-only"        // 403
 	ProblemCSRF                 = "csrf"                   // 403
 	ProblemSignupDisabled       = "signup-disabled"        // 403
 	ProblemNotFound             = "not-found"              // 404
@@ -44,6 +45,7 @@ const (
 	ProblemUnsupportedMediaType = "unsupported-media-type" // 415
 	ProblemRateLimited          = "rate-limited"           // 429
 	ProblemProviderError        = "provider-error"         // 422 or 502
+	ProblemFleetFull            = "fleet-full"             // 422
 	ProblemInternal             = "internal"               // 500
 	ProblemNotImplemented       = "not-implemented"        // 501
 	ProblemUnavailable          = "unavailable"            // 503
@@ -58,6 +60,7 @@ var problemTitles = map[string]string{
 	ProblemForbidden:            "Forbidden",
 	ProblemAgentForbidden:       "Not available to agent tokens",
 	ProblemAgentOnly:            "Only available to agent tokens",
+	ProblemSupervisorOnly:       "Only available to supervisors",
 	ProblemCSRF:                 "Missing CSRF protection",
 	ProblemSignupDisabled:       "Registration is disabled",
 	ProblemNotFound:             "Not found",
@@ -82,6 +85,7 @@ var problemTitles = map[string]string{
 	ProblemUnsupportedMediaType: "Unsupported media type",
 	ProblemRateLimited:          "Too many requests",
 	ProblemProviderError:        "Competition provider error",
+	ProblemFleetFull:            "Too many workers",
 	ProblemInternal:             "Internal server error",
 	ProblemNotImplemented:       "Not implemented",
 	ProblemUnavailable:          "Service unavailable",

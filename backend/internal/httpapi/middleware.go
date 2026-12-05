@@ -255,8 +255,24 @@ func hasBody(r *http.Request) bool {
 	return r.ContentLength > 0 || (r.ContentLength < 0 && r.Body != nil && r.Body != http.NoBody) || len(r.TransferEncoding) > 0
 }
 
-// RequireAuth answers 401 for anonymous requests.
+// RequireAuth answers 401 for anonymous requests and 403 agent-forbidden
+// for supervisor tokens (see forbidSupervisor).
 func RequireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := PrincipalFrom(r.Context())
+		switch {
+		case p == nil:
+			Unauthenticated(w, r)
+		case forbidSupervisor(w, r, p):
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+// RequireAnyKind answers 401 for anonymous requests only: humans, workers
+// and supervisors may call (GET /me).
+func RequireAnyKind(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if PrincipalFrom(r.Context()) == nil {
 			Unauthenticated(w, r)
@@ -264,6 +280,20 @@ func RequireAuth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// forbidSupervisor answers 403 agent-forbidden and returns true for a
+// supervisor token: a supervisor only calls GET /me and /me/fleet/...
+// (x-centrum-agent-kind), never the operations workers use to read and
+// work on challenges (docs/src/content/docs/agents/supervisor.md,
+// "Security").
+func forbidSupervisor(w http.ResponseWriter, r *http.Request, p *Principal) bool {
+	if !p.IsSupervisor() {
+		return false
+	}
+	WriteError(w, r, http.StatusForbidden, ProblemAgentForbidden,
+		"Supervisor tokens can only call GET /me and the /me/fleet endpoints.")
+	return true
 }
 
 // RequireHuman answers 401 for anonymous requests and 403 agent-forbidden for agent tokens.
@@ -281,7 +311,8 @@ func RequireHuman(next http.Handler) http.Handler {
 	})
 }
 
-// RequireAgent answers 401 for anonymous requests and 403 agent-only for humans.
+// RequireAgent answers 401 for anonymous requests, 403 agent-only for humans
+// and 403 agent-forbidden for supervisor tokens.
 func RequireAgent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := PrincipalFrom(r.Context())
@@ -290,6 +321,25 @@ func RequireAgent(next http.Handler) http.Handler {
 			Unauthenticated(w, r)
 		case !p.IsAgent():
 			WriteError(w, r, http.StatusForbidden, ProblemAgentOnly, "This endpoint is only available to agent tokens.")
+		case forbidSupervisor(w, r, p):
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+// RequireSupervisor answers 401 for anonymous requests, 403 agent-only for
+// humans and 403 supervisor-only for workers' tokens.
+func RequireSupervisor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := PrincipalFrom(r.Context())
+		switch {
+		case p == nil:
+			Unauthenticated(w, r)
+		case !p.IsAgent():
+			WriteError(w, r, http.StatusForbidden, ProblemAgentOnly, "This endpoint is only available to supervisor tokens.")
+		case !p.IsSupervisor():
+			WriteError(w, r, http.StatusForbidden, ProblemSupervisorOnly, "This endpoint is only available to supervisors, not to workers.")
 		default:
 			next.ServeHTTP(w, r)
 		}

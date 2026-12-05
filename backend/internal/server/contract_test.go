@@ -24,7 +24,11 @@ import (
 //     not require authentication, agent-access operations (x-centrum-agent-access,
 //     agentToken in security) accept agent tokens, web-only operations answer
 //     403 agent-forbidden to agents, and agent-only operations answer 403
-//     agent-only to humans.
+//     agent-only to humans;
+//  3. agent-access operations accept the kind of agent their
+//     x-centrum-agent-kind says (worker by default, supervisor or any): a
+//     supervisor's token gets 403 agent-forbidden from workers' operations,
+//     and a worker's token 403 supervisor-only from supervisors' operations.
 //
 // It runs against stub handlers too, so it guards an operation's wiring
 // before its handler exists.
@@ -36,6 +40,15 @@ type operation struct {
 	Tags        []string               `yaml:"tags"`
 	Security    *[]map[string][]string `yaml:"security"`
 	AgentAccess bool                   `yaml:"x-centrum-agent-access"`
+	AgentKind   string                 `yaml:"x-centrum-agent-kind"`
+}
+
+// kind is x-centrum-agent-kind (worker when absent).
+func (o operation) kind() string {
+	if o.AgentKind == "" {
+		return "worker"
+	}
+	return o.AgentKind
 }
 
 func (o operation) schemes() map[string]bool {
@@ -109,6 +122,14 @@ func TestRouterMatchesOpenAPI(t *testing.T) {
 		if op.AgentAccess != s["agentToken"] {
 			t.Errorf("%s: x-centrum-agent-access=%v but agentToken in security=%v", op.OperationID, op.AgentAccess, s["agentToken"])
 		}
+		switch op.kind() {
+		case "worker", "supervisor", "any":
+		default:
+			t.Errorf("%s: x-centrum-agent-kind %q is not worker, supervisor or any", op.OperationID, op.AgentKind)
+		}
+		if op.AgentKind != "" && !op.AgentAccess {
+			t.Errorf("%s: x-centrum-agent-kind without x-centrum-agent-access", op.OperationID)
+		}
 	}
 
 	routed := map[string]bool{}
@@ -138,6 +159,8 @@ func TestRouterMatchesOpenAPI(t *testing.T) {
 func TestRouteGroupsMatchSecurity(t *testing.T) {
 	env := testutil.New(t)
 	fx := env.NewFixture()
+	sup := env.CreateSupervisor(fx.TeamID, fx.Owner, "overseer")
+	supToken := env.CreateAgentToken(sup.ID)
 	ops := loadSpec(t)
 	stubs := 0
 
@@ -168,19 +191,31 @@ func TestRouteGroupsMatchSecurity(t *testing.T) {
 		}
 
 		agent := env.AsAgent(fx.AgentToken).Do(op.Method, path, body)
-		agentSlug := ""
-		if agent.Status == http.StatusForbidden {
-			agentSlug = agent.Problem().Slug()
-		}
+		agentSlug := forbiddenSlug(agent)
+		supervisor := env.AsAgent(supToken).Do(op.Method, path, body)
+		supervisorSlug := forbiddenSlug(supervisor)
 		switch {
 		case op.public():
 		case s["agentToken"]:
-			if agent.Status == http.StatusUnauthorized || agentSlug == httpapi.ProblemAgentForbidden {
-				t.Errorf("%s allows agent tokens but answered %d %s", name, agent.Status, agentSlug)
+			workers, supervisors := op.kind() != "supervisor", op.kind() != "worker"
+			if workers && (agent.Status == http.StatusUnauthorized || agentSlug != "") {
+				t.Errorf("%s allows workers' tokens but a worker got %d %s", name, agent.Status, agentSlug)
+			}
+			if !workers && agentSlug != httpapi.ProblemSupervisorOnly {
+				t.Errorf("%s is for supervisors but a worker got %d %q, want 403 supervisor-only", name, agent.Status, agentSlug)
+			}
+			if supervisors && (supervisor.Status == http.StatusUnauthorized || supervisorSlug != "") {
+				t.Errorf("%s allows supervisors' tokens but a supervisor got %d %s", name, supervisor.Status, supervisorSlug)
+			}
+			if !supervisors && supervisorSlug != httpapi.ProblemAgentForbidden {
+				t.Errorf("%s is for workers but a supervisor got %d %q, want 403 agent-forbidden", name, supervisor.Status, supervisorSlug)
 			}
 		default:
 			if agent.Status != http.StatusForbidden || agentSlug != httpapi.ProblemAgentForbidden {
 				t.Errorf("%s is web-only but an agent got %d %q, want 403 agent-forbidden", name, agent.Status, agentSlug)
+			}
+			if supervisorSlug != httpapi.ProblemAgentForbidden {
+				t.Errorf("%s is web-only but a supervisor got %d %q, want 403 agent-forbidden", name, supervisor.Status, supervisorSlug)
 			}
 		}
 
@@ -205,4 +240,17 @@ func TestRouteGroupsMatchSecurity(t *testing.T) {
 		}
 	}
 	t.Logf("%d of %d operations are still 501 stubs", stubs, len(ops))
+}
+
+// forbiddenSlug is the problem slug of a 403 response that comes from the
+// route group ("" for any other response, a handler's 403 forbidden too).
+func forbiddenSlug(res *testutil.Response) string {
+	if res.Status != http.StatusForbidden {
+		return ""
+	}
+	switch slug := res.Problem().Slug(); slug {
+	case httpapi.ProblemAgentForbidden, httpapi.ProblemAgentOnly, httpapi.ProblemSupervisorOnly:
+		return slug
+	}
+	return ""
 }

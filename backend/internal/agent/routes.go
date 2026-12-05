@@ -12,6 +12,11 @@
 // archiving, listing and revoking tokens need the agent's owner or a team
 // admin/owner. Issuing a token and the AGENTS.md download return the agent's
 // credentials, so they are for the agent's owner only.
+//
+// A supervisor (kind supervisor; package supervisor creates it) is an agent
+// too: its AGENTS.md is the supervisor manual, without the owner's default
+// prompt, and it is never assigned. The exported helpers (Get, IssueToken,
+// StoredToken, RenderAgentsMd, Archive) are shared with package supervisor.
 package agent
 
 import (
@@ -24,6 +29,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/yorukot/centrum/backend/internal/activity"
 	"github.com/yorukot/centrum/backend/internal/agent/agentsmd"
 	"github.com/yorukot/centrum/backend/internal/api"
 	"github.com/yorukot/centrum/backend/internal/app"
@@ -33,6 +39,7 @@ import (
 	"github.com/yorukot/centrum/backend/internal/domain"
 	"github.com/yorukot/centrum/backend/internal/httpapi"
 	"github.com/yorukot/centrum/backend/internal/participation"
+	"github.com/yorukot/centrum/backend/internal/realtime"
 	"github.com/yorukot/centrum/backend/internal/store"
 )
 
@@ -42,8 +49,14 @@ const (
 	maxHarnessLength     = 100
 	maxDescriptionLength = 2000
 	maxTokenNameLength   = 100
-	nameConstraint       = "agents_team_name_key"
 )
+
+// NameConstraint is the unique index on the names of a team's active agents
+// (409 name-taken).
+const NameConstraint = "agents_team_name_key"
+
+// ErrArchived: the agent is archived (IssueToken).
+var ErrArchived = errors.New("agent: archived")
 
 // Register mounts the agent endpoints (all web-only).
 func Register(rt httpapi.Routers, d *app.Deps) {
@@ -75,50 +88,85 @@ type handler struct {
 	d *app.Deps
 }
 
-var (
-	errArchived       = errors.New("agent: archived")
-	errOwnerNotMember = errors.New("agent: owner left the team")
-)
+var errOwnerNotMember = errors.New("agent: owner left the team")
 
 // --- wire conversion ------------------------------------------------------------
 
-// assignmentRef holds the assigned_* columns of AgentGetDetail / AgentList.
-type assignmentRef struct {
-	challengeName, competitionName, assignedBy *string
-	competitionID                              *uuid.UUID
+// Detail is what api.Agent needs besides the agents row: the other columns
+// of AgentGetDetail and AgentList.
+type Detail struct {
+	OwnerName                                  string
+	Participations, Tokens                     int64
+	ChallengeName, CompetitionName, AssignedBy *string
+	CompetitionID                              *uuid.UUID
+	FleetWorkers                               int64
+	FleetLastReport                            *time.Time
 }
 
-func (h *handler) toAPI(a store.Agent, ownerName string, participations, tokens int64, as assignmentRef) api.Agent {
+func detailOf(row store.AgentGetDetailRow) Detail {
+	return Detail{
+		OwnerName: row.OwnerDisplayName, Participations: row.CurrentParticipationCount, Tokens: row.ActiveTokenCount,
+		ChallengeName: row.AssignedChallengeName, CompetitionName: row.AssignedCompetitionName,
+		AssignedBy: row.AssignedByDisplayName, CompetitionID: row.AssignedCompetitionID,
+		FleetWorkers: row.FleetWorkerCount, FleetLastReport: row.FleetLastReportAt,
+	}
+}
+
+// ToAPI converts an agent to its wire form.
+func ToAPI(d *app.Deps, a store.Agent, x Detail) api.Agent {
 	var assigned *api.AgentAssignment
-	if a.AssignedChallengeID != nil && a.AssignedAt != nil && as.competitionID != nil {
+	if a.AssignedChallengeID != nil && a.AssignedAt != nil && x.CompetitionID != nil {
 		assigned = &api.AgentAssignment{
-			ChallengeID: *a.AssignedChallengeID, ChallengeName: deref(as.challengeName),
-			CompetitionID: *as.competitionID, CompetitionName: deref(as.competitionName), AssignedAt: *a.AssignedAt,
+			ChallengeID: *a.AssignedChallengeID, ChallengeName: deref(x.ChallengeName),
+			CompetitionID: *x.CompetitionID, CompetitionName: deref(x.CompetitionName), AssignedAt: *a.AssignedAt,
 		}
 		if a.AssignedByUserID != nil {
-			assigned.AssignedBy = &api.UserRef{ID: *a.AssignedByUserID, DisplayName: deref(as.assignedBy)}
+			assigned.AssignedBy = &api.UserRef{ID: *a.AssignedByUserID, DisplayName: deref(x.AssignedBy)}
 		}
 	}
 	return api.Agent{
 		Assignment: assigned,
 		ID:         a.ID, TeamID: a.TeamID, Name: a.Name, Harness: a.Harness, Model: a.Model, Description: a.Description,
-		Owner:                     api.UserRef{ID: a.OwnerUserID, DisplayName: ownerName},
+		Owner:                     api.UserRef{ID: a.OwnerUserID, DisplayName: x.OwnerName},
 		LastSeenAt:                a.LastSeenAt,
-		Freshness:                 domain.ComputeFreshness(a.LastSeenAt, h.d.Now(), h.d.Config.StaleAfter),
-		CurrentParticipationCount: participations,
-		ActiveTokenCount:          tokens,
+		Freshness:                 domain.ComputeFreshness(a.LastSeenAt, d.Now(), d.Config.StaleAfter),
+		CurrentParticipationCount: x.Participations,
+		ActiveTokenCount:          x.Tokens,
 		CreatedAt:                 a.CreatedAt, UpdatedAt: a.UpdatedAt, ArchivedAt: a.ArchivedAt,
+		Kind:         domain.AgentKind(a.Kind),
+		SupervisorID: a.SupervisorID,
+		Health:       api.HealthOf(a.HealthState, a.HealthNote, a.HealthAt),
+		Fleet:        api.FleetOf(a.Kind, x.FleetWorkers, x.FleetLastReport),
 	}
 }
 
+// Get loads an agent in its wire form.
+func Get(ctx context.Context, d *app.Deps, id uuid.UUID) (api.Agent, error) {
+	row, err := d.Queries.AgentGetDetail(ctx, id)
+	if err != nil {
+		return api.Agent{}, err
+	}
+	return ToAPI(d, row.Agent, detailOf(row)), nil
+}
+
+// PublishUpdated publishes agent.updated with the agent as it is now (after
+// the commit). A failed read is logged: the change itself is committed.
+func PublishUpdated(ctx context.Context, d *app.Deps, id uuid.UUID) {
+	a, err := Get(ctx, d, id)
+	if err != nil {
+		d.Logger.Warn("agent.updated: cannot load the agent", "agent_id", id, "err", err)
+		return
+	}
+	d.Broker.Publish(realtime.AgentUpdated(a.TeamID, a))
+}
+
 func (h *handler) writeAgent(w http.ResponseWriter, r *http.Request, status int, id uuid.UUID) {
-	row, err := h.d.Queries.AgentGetDetail(r.Context(), id)
+	a, err := Get(r.Context(), h.d, id)
 	if err != nil {
 		httpapi.Internal(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, status, h.toAPI(row.Agent, row.OwnerDisplayName, row.CurrentParticipationCount, row.ActiveTokenCount,
-		assignmentRef{row.AssignedChallengeName, row.AssignedCompetitionName, row.AssignedByDisplayName, row.AssignedCompetitionID}))
+	httpapi.WriteJSON(w, status, a)
 }
 
 // canManage: the agent's owner or a team admin/owner (403 otherwise).
@@ -164,19 +212,29 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	supervisor, ok := httpapi.QueryUUID(w, r, "supervisor_id")
+	if !ok {
+		return
+	}
 	includeArchived, ok := httpapi.QueryBool(w, r, "include_archived", false)
 	if !ok {
 		return
 	}
-	rows, err := h.d.Queries.AgentList(r.Context(), store.AgentListParams{TeamID: teamID, OwnerUserID: owner, IncludeArchived: includeArchived})
+	rows, err := h.d.Queries.AgentList(r.Context(), store.AgentListParams{
+		TeamID: teamID, OwnerUserID: owner, SupervisorID: supervisor, IncludeArchived: includeArchived,
+	})
 	if err != nil {
 		httpapi.Internal(w, r, err)
 		return
 	}
 	items := make([]api.Agent, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, h.toAPI(row.Agent, row.OwnerDisplayName, row.CurrentParticipationCount, row.ActiveTokenCount,
-			assignmentRef{row.AssignedChallengeName, row.AssignedCompetitionName, row.AssignedByDisplayName, row.AssignedCompetitionID}))
+		items = append(items, ToAPI(h.d, row.Agent, Detail{
+			OwnerName: row.OwnerDisplayName, Participations: row.CurrentParticipationCount, Tokens: row.ActiveTokenCount,
+			ChallengeName: row.AssignedChallengeName, CompetitionName: row.AssignedCompetitionName,
+			AssignedBy: row.AssignedByDisplayName, CompetitionID: row.AssignedCompetitionID,
+			FleetWorkers: row.FleetWorkerCount, FleetLastReport: row.FleetLastReportAt,
+		}))
 	}
 	httpapi.WriteJSON(w, http.StatusOK, api.NewList(items, nil))
 }
@@ -221,7 +279,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	insert := func(ctx context.Context, q *store.Queries) error {
 		_, err := q.AgentCreate(ctx, store.AgentCreateParams{
 			ID: id, TeamID: req.TeamID, OwnerUserID: p.UserID, Name: req.Name, Harness: harness, Model: model,
-			Description: description, Now: h.d.Now(),
+			Description: description, Kind: string(domain.AgentWorker), Now: h.d.Now(),
 		})
 		return err
 	}
@@ -236,7 +294,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case err == nil:
-	case db.IsUniqueViolation(err, nameConstraint):
+	case db.IsUniqueViolation(err, NameConstraint):
 		httpapi.Conflict(w, r, httpapi.ProblemNameTaken, "An active agent of this team already uses this name.")
 		return
 	case errors.Is(err, assignment.ErrUnknownChallenge):
@@ -290,6 +348,9 @@ func (h *handler) setAssignment(w http.ResponseWriter, r *http.Request, a store.
 		return
 	case errors.Is(err, assignment.ErrArchived):
 		httpapi.Conflict(w, r, httpapi.ProblemConflict, "The agent is archived; restore it before assigning it.")
+		return
+	case errors.Is(err, assignment.ErrSupervisor):
+		httpapi.Conflict(w, r, httpapi.ProblemConflict, "The agent is a supervisor; supervisors are never assigned.")
 		return
 	default:
 		httpapi.Internal(w, r, err)
@@ -364,18 +425,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case *req.Archived && cur.ArchivedAt == nil:
-			// Archive: clear the assignment, revoke every token and end
-			// current participations.
-			if cleared, err = assignment.ClearForArchive(ctx, h.d, q, cur, p.UserID, now); err != nil {
-				return err
-			}
-			if err := q.AgentSetArchived(ctx, store.AgentSetArchivedParams{ID: a.ID, ArchivedAt: &now, Now: now}); err != nil {
-				return err
-			}
-			if err := q.AgentRevokeAllTokens(ctx, store.AgentRevokeAllTokensParams{AgentID: a.ID, Now: now}); err != nil {
-				return err
-			}
-			left, err = q.AgentLeaveAllParticipations(ctx, store.AgentLeaveAllParticipationsParams{AgentID: &a.ID, Now: now})
+			left, cleared, err = Archive(ctx, h.d, q, cur, activity.Human(p.UserID), now)
 			return err
 		case !*req.Archived && cur.ArchivedAt != nil:
 			// Restore (tokens stay revoked). The owner must still be a member.
@@ -392,7 +442,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err == nil:
-	case db.IsUniqueViolation(err, nameConstraint):
+	case db.IsUniqueViolation(err, NameConstraint):
 		httpapi.Conflict(w, r, httpapi.ProblemNameTaken, "An active agent of this team already uses this name.")
 		return
 	case errors.Is(err, errOwnerNotMember):
@@ -406,7 +456,27 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		participation.Publish(ctx, h.d, id)
 	}
 	assignment.Publish(h.d, a.TeamID, a.ID, cleared)
+	PublishUpdated(ctx, h.d, a.ID)
 	h.writeAgent(w, r, http.StatusOK, a.ID)
+}
+
+// Archive archives cur (locked FOR UPDATE by the caller, inside its
+// transaction; not archived yet) for actor: clears its assignment, revokes
+// every token and ends its current participations. The caller publishes
+// participation.Publish for each left participation, assignment.Publish for
+// cleared, and PublishUpdated, after the commit.
+func Archive(ctx context.Context, d *app.Deps, q *store.Queries, cur store.Agent, actor activity.Actor, now time.Time) (left []uuid.UUID, cleared assignment.Result, err error) {
+	if cleared, err = assignment.ClearForArchive(ctx, d, q, cur, actor, now); err != nil {
+		return nil, cleared, err
+	}
+	if err := q.AgentSetArchived(ctx, store.AgentSetArchivedParams{ID: cur.ID, ArchivedAt: &now, Now: now}); err != nil {
+		return nil, cleared, err
+	}
+	if err := q.AgentRevokeAllTokens(ctx, store.AgentRevokeAllTokensParams{AgentID: cur.ID, Now: now}); err != nil {
+		return nil, cleared, err
+	}
+	left, err = q.AgentLeaveAllParticipations(ctx, store.AgentLeaveAllParticipationsParams{AgentID: &cur.ID, Now: now})
+	return left, cleared, err
 }
 
 // --- tokens -------------------------------------------------------------------------
@@ -469,44 +539,23 @@ func (h *handler) createToken(w http.ResponseWriter, r *http.Request) {
 	if v.Failed(w, r) {
 		return
 	}
-	tok, err := auth.NewAgentToken()
-	if err != nil {
-		httpapi.Internal(w, r, err)
-		return
-	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		httpapi.Internal(w, r, err)
-		return
-	}
 	now := h.d.Now()
 	var expires *time.Time
 	if req.ExpiresInDays != nil {
 		t := now.Add(time.Duration(*req.ExpiresInDays) * 24 * time.Hour)
 		expires = &t
 	}
-	// The plaintext is also kept encrypted, so GET agents-md can include it.
-	sealed, err := h.d.Secrets.Seal([]byte(tok.Plaintext), tokenSecretAD(id))
-	if err != nil {
-		httpapi.Internal(w, r, err)
-		return
-	}
 	var row store.AgentToken
-	err = h.d.InTx(ctx, func(q *store.Queries) error {
+	var secret string
+	err := h.d.InTx(ctx, func(q *store.Queries) error {
 		cur, err := q.AgentLock(ctx, a.ID) // serialises with archiving
 		if err != nil {
 			return err
 		}
-		if cur.ArchivedAt != nil {
-			return errArchived
-		}
-		row, err = q.AgentTokenCreate(ctx, store.AgentTokenCreateParams{
-			ID: id, AgentID: a.ID, Name: name, TokenHash: tok.Hash, TokenPrefix: tok.Prefix,
-			CreatedByUserID: &p.UserID, Now: now, ExpiresAt: expires, EncryptedSecret: sealed,
-		})
+		row, secret, err = IssueToken(ctx, h.d, q, cur, name, &p.UserID, expires)
 		return err
 	})
-	if errors.Is(err, errArchived) {
+	if errors.Is(err, ErrArchived) {
 		httpapi.Conflict(w, r, httpapi.ProblemConflict, "The agent is archived; restore it before issuing tokens.")
 		return
 	}
@@ -516,8 +565,8 @@ func (h *handler) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	// AGENTS.md is self-contained: its Setup section writes centrum.env (the
 	// same lines as env_file) and downloads the helper.
-	creds := h.env(a, tok.Plaintext)
-	md, prompt, err := h.render(ctx, a.ID, agentsmd.NewSetup(creds))
+	creds := Env(h.d, a, secret)
+	md, prompt, err := RenderAgentsMd(ctx, h.d, a.ID, agentsmd.NewSetup(creds), false)
 	if err != nil {
 		httpapi.Internal(w, r, err)
 		return
@@ -527,7 +576,7 @@ func (h *handler) createToken(w http.ResponseWriter, r *http.Request) {
 		CreatedBy: &api.UserRef{ID: p.UserID, DisplayName: p.DisplayName}, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
 	}
 	httpapi.WriteJSON(w, http.StatusCreated, api.AgentTokenCreated{
-		Token: created, Secret: tok.Plaintext, AgentsMd: md, EnvFile: agentsmd.EnvFile(creds), DefaultPrompt: prompt,
+		Token: created, Secret: secret, AgentsMd: md, EnvFile: agentsmd.EnvFile(creds), DefaultPrompt: prompt,
 	})
 }
 
@@ -566,24 +615,18 @@ func (h *handler) agentsMd(w http.ResponseWriter, r *http.Request) {
 	}
 	var setup *agentsmd.Setup
 	var envFile *string
-	stored, err := h.d.Queries.AgentTokenActiveSecret(ctx, store.AgentTokenActiveSecretParams{AgentID: a.ID, Now: h.d.Now()})
-	switch {
-	case err == nil:
-		plain, err := h.d.Secrets.Open(stored.EncryptedSecret, tokenSecretAD(stored.ID))
-		if err != nil {
-			h.d.Logger.Warn("agents-md: the stored token cannot be decrypted (CENTRUM_SECRET_KEY changed?); rendering without credentials",
-				"agent_id", a.ID, "token_id", stored.ID)
-			break
-		}
-		creds := h.env(a, string(plain))
-		setup = agentsmd.NewSetup(creds)
-		f := agentsmd.EnvFile(creds)
-		envFile = &f
-	case !db.IsNoRows(err):
+	token, ok, err := StoredToken(ctx, h.d, a.ID)
+	if err != nil {
 		httpapi.Internal(w, r, err)
 		return
 	}
-	md, prompt, err := h.render(ctx, a.ID, setup)
+	if ok {
+		creds := Env(h.d, a, token)
+		setup = agentsmd.NewSetup(creds)
+		f := agentsmd.EnvFile(creds)
+		envFile = &f
+	}
+	md, prompt, err := RenderAgentsMd(ctx, h.d, a.ID, setup, false)
 	if err != nil {
 		httpapi.Internal(w, r, err)
 		return
@@ -593,9 +636,60 @@ func (h *handler) agentsMd(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// env are the centrum.env values for agent a with token.
-func (h *handler) env(a store.Agent, token string) agentsmd.Env {
-	return agentsmd.Env{URL: h.d.Config.PublicURL + "/api/v1", Token: token, AgentName: a.Name, AgentID: a.ID.String()}
+// IssueToken creates a token for cur (locked FOR UPDATE by the caller,
+// inside its transaction), stored with its encrypted copy so AGENTS.md can
+// be rendered with it later; by is its creator (nil: created by the agent's
+// supervisor). Returns the row and the plaintext. ErrArchived for an
+// archived agent.
+func IssueToken(ctx context.Context, d *app.Deps, q *store.Queries, cur store.Agent, name string, by *uuid.UUID,
+	expires *time.Time) (store.AgentToken, string, error) {
+	if cur.ArchivedAt != nil {
+		return store.AgentToken{}, "", ErrArchived
+	}
+	tok, err := auth.NewAgentToken()
+	if err != nil {
+		return store.AgentToken{}, "", err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return store.AgentToken{}, "", err
+	}
+	// The plaintext is also kept encrypted, so GET agents-md can include it.
+	sealed, err := d.Secrets.Seal([]byte(tok.Plaintext), tokenSecretAD(id))
+	if err != nil {
+		return store.AgentToken{}, "", err
+	}
+	row, err := q.AgentTokenCreate(ctx, store.AgentTokenCreateParams{
+		ID: id, AgentID: cur.ID, Name: name, TokenHash: tok.Hash, TokenPrefix: tok.Prefix,
+		CreatedByUserID: by, Now: d.Now(), ExpiresAt: expires, EncryptedSecret: sealed,
+	})
+	return row, tok.Plaintext, err
+}
+
+// StoredToken returns the plaintext of the agent's newest token that is
+// neither revoked nor expired, from its encrypted copy; ok is false when
+// there is none, or it has no copy (tokens from before the copy was kept)
+// or the copy does not open (a changed CENTRUM_SECRET_KEY).
+func StoredToken(ctx context.Context, d *app.Deps, agentID uuid.UUID) (token string, ok bool, err error) {
+	stored, err := d.Queries.AgentTokenActiveSecret(ctx, store.AgentTokenActiveSecretParams{AgentID: agentID, Now: d.Now()})
+	if db.IsNoRows(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	plain, err := d.Secrets.Open(stored.EncryptedSecret, tokenSecretAD(stored.ID))
+	if err != nil {
+		d.Logger.Warn("agents-md: the stored token cannot be decrypted (CENTRUM_SECRET_KEY changed?); rendering without credentials",
+			"agent_id", agentID, "token_id", stored.ID)
+		return "", false, nil
+	}
+	return string(plain), true, nil
+}
+
+// Env are the centrum.env values for agent a with token.
+func Env(d *app.Deps, a store.Agent, token string) agentsmd.Env {
+	return agentsmd.Env{URL: d.Config.PublicURL + "/api/v1", Token: token, AgentName: a.Name, AgentID: a.ID.String()}
 }
 
 // tokenSecretAD binds an agent token's encrypted copy to its row.
@@ -603,23 +697,31 @@ func tokenSecretAD(tokenID uuid.UUID) []byte {
 	return append([]byte("agent-token:"), tokenID[:]...)
 }
 
-// render personalises AGENTS.md for the agent. setup carries the token for
-// the Setup section (nil: a render without credentials). The agent owner's
-// default prompt, if any, is appended; it is returned for the response's
-// default_prompt.
-func (h *handler) render(ctx context.Context, agentID uuid.UUID, setup *agentsmd.Setup) (string, *api.DefaultPromptRef, error) {
-	row, err := h.d.Queries.AgentGetDetail(ctx, agentID)
+// RenderAgentsMd personalises AGENTS.md for the agent: the supervisor manual
+// for a supervisor, else the worker manual (its supervised variant when
+// supervised is set). setup carries the token for the Setup section (nil: a
+// render without credentials; must be nil when supervised). A worker's
+// owner's default prompt, if any, is appended and returned for the
+// response's default_prompt; a supervisor's never is (the prompt is written
+// for solving, which a supervisor never does).
+func RenderAgentsMd(ctx context.Context, d *app.Deps, agentID uuid.UUID, setup *agentsmd.Setup, supervised bool) (string, *api.DefaultPromptRef, error) {
+	row, err := d.Queries.AgentGetDetail(ctx, agentID)
 	if err != nil {
 		return "", nil, err
 	}
 	data := agentsmd.Data{
-		BaseURL:    h.d.Config.PublicURL + "/api/v1",
+		BaseURL:    d.Config.PublicURL + "/api/v1",
 		AgentID:    row.Agent.ID.String(),
 		AgentName:  row.Agent.Name,
 		TeamName:   row.TeamName,
 		OwnerName:  row.OwnerDisplayName,
-		StaleAfter: h.d.Config.StaleAfter,
+		StaleAfter: d.Config.StaleAfter,
 		Setup:      setup,
+		Supervised: supervised,
+	}
+	if domain.AgentKind(row.Agent.Kind) == domain.AgentSupervisor {
+		md, err := agentsmd.RenderSupervisor(data)
+		return md, nil, err
 	}
 	if row.Agent.AssignedChallengeID != nil && row.AssignedCompetitionID != nil {
 		data.Assignment = &agentsmd.Assignment{
@@ -628,7 +730,7 @@ func (h *handler) render(ctx context.Context, agentID uuid.UUID, setup *agentsmd
 		}
 	}
 	var ref *api.DefaultPromptRef
-	prompt, err := h.d.Queries.PromptUserDefault(ctx, store.PromptUserDefaultParams{
+	prompt, err := d.Queries.PromptUserDefault(ctx, store.PromptUserDefaultParams{
 		UserID: row.Agent.OwnerUserID, TeamID: row.Agent.TeamID,
 	})
 	switch {

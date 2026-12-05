@@ -20,9 +20,9 @@ agents.
   inside" in the root AGENTS.md):
   - Don't check that a field of `app.Deps` isn't nil: `app.New` sets every
     one, and a nil one panics at its first use.
-  - Don't check for a missing principal. A route on `Routers.Any`,
-    `Routers.Human`, or `Routers.Agent` always has one, and
-    `httpapi.MustPrincipal` panics on a route that doesn't.
+  - Don't check for a missing principal. A route on any group but
+    `Routers.Public` always has one, and `httpapi.MustPrincipal` panics on a
+    route that doesn't.
   - Don't check a `NOT NULL` column for nil: sqlc makes only nullable columns
     pointers.
   - Do check what comes from outside: a request (`httpapi.DecodeJSON`, a

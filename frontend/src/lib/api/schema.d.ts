@@ -342,6 +342,258 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/fleet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The supervisor's fleet (supervisors only)
+         * @description The calling supervisor's active workers, grouped by challenge (`windows`, one per
+         *     challenge). A worker's `dir` is its folder under the supervisor's folder,
+         *     `<window>/<agent folder>`, computed by the server (`window` is the challenge's folder; see
+         *     `FleetWorker.dir`). The helper puts at most `max_workers_per_window` (8) panes in one tmux
+         *     window and opens `<window>-2`, `<window>-3` and so on for more; which tmux window a worker
+         *     runs in is the helper's, not the server's. Workers without an assignment have no folder
+         *     and are not launched. Workers get `403 supervisor-only`.
+         */
+        get: operations["getMyFleet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/checkin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check in on the fleet (supervisors only)
+         * @description The fleet (as `getMyFleet`), the user's new instructions since the previous check-in
+         *     (oldest first, at most 30; `more_instructions` says more are waiting), and fleet events
+         *     since the previous check-in: a person added, moved, unassigned, archived or renamed a
+         *     worker; a challenge with workers was solved; a worker went stale, became active again,
+         *     or has not been seen 5 minutes after its supervisor reported it `starting`. Changes the
+         *     supervisor made itself through `/me/fleet` are not reported back. The first check-in
+         *     reports no events.
+         *
+         *     The server holds the cursor (`agents.fleet_cursor`): it and the snapshot the next events
+         *     are computed from are written in the same transaction, after the response is built, so
+         *     each instruction is returned exactly once and a failed check-in changes nothing.
+         */
+        post: operations["fleetCheckIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/challenges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Challenges a supervisor can put workers on (supervisors only)
+         * @description Not paginated. The team's challenges (unsolved only unless `include_solved=true`) with
+         *     their folder (`window`) and how many of the calling supervisor's workers each has. Names
+         *     and numbers only: never descriptions, files or messages. Use it to turn a challenge name
+         *     from an instruction into the `challenge_id` that `addMyFleetWorkers` and
+         *     `moveMyFleetWorker` take.
+         */
+        get: operations["listMyFleetChallenges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The thread with the user (supervisors only)
+         * @description The supervisor's thread: the user's instructions and its own reports, in ascending `seq`,
+         *     paged like `listSupervisorMessages`. Reading it does not move the check-in cursor. Use it
+         *     to recover earlier instructions after a restart.
+         */
+        get: operations["listMyFleetMessages"];
+        put?: never;
+        /**
+         * Post a report to the thread (supervisors only)
+         * @description A short report for the user: what changed in the fleet and what the supervisor did. The
+         *     body is raw Markdown (any non-JSON content type) or JSON `{content}`. With an
+         *     `Idempotency-Key` a retry returns the original report with `200`. Publishes
+         *     `supervisor.message.created`.
+         */
+        post: operations["postMyFleetMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add workers to a challenge (supervisors only)
+         * @description Creates `count` workers owned by the supervisor's owner, assigned to the challenge, each
+         *     with a stored token (as `createSupervisor`). `harness`, `model` and `name_prefix` default
+         *     to those of the supervisor's newest worker (the prefix: its name without the trailing
+         *     `-<number>`); names are `<name_prefix>-<n>`, skipping names in use. `422 fleet-full` when
+         *     the supervisor would have more than 50 active workers. Parameters in the query or a JSON
+         *     body. Launch them next (`./centrum fleet up`).
+         */
+        post: operations["addMyFleetWorkers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/workers/{workerRef}/agents-md": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+                 *     (case-insensitive; active workers only). Any other agent: `404`.
+                 */
+                workerRef: components["parameters"]["WorkerRef"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A worker's AGENTS.md and centrum.env (supervisors only)
+         * @description What `./centrum fleet up` writes into the worker's folder: the supervised AGENTS.md
+         *     (its Setup section says the folder is ready; it contains no token) and `centrum.env`
+         *     with the worker's newest active token whose encrypted copy opens. When there is none,
+         *     a new token named `supervisor` is created and stored. `409` for archived workers and
+         *     unassigned workers (no folder). Keep the response secret like the token.
+         */
+        get: operations["getMyFleetWorkerAgentsMd"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/workers/{workerRef}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+                 *     (case-insensitive; active workers only). Any other agent: `404`.
+                 */
+                workerRef: components["parameters"]["WorkerRef"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report a worker's health (supervisors only)
+         * @description The worker's process as the supervisor sees it in its pane (not how the solving goes).
+         *     Sets `health` with the current time; `note` is optional (empty clears it). Publishes
+         *     `agent.updated` when the state or the note changed. Parameters in the query or a JSON
+         *     body. `409` for archived workers.
+         */
+        put: operations["setMyFleetWorkerHealth"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/workers/{workerRef}/assignment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+                 *     (case-insensitive; active workers only). Any other agent: `404`.
+                 */
+                workerRef: components["parameters"]["WorkerRef"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Move a worker to another challenge (supervisors only)
+         * @description As `assignAgent`, done by the supervisor: the activities record the supervisor as their
+         *     actor and `assignment.assigned_by` is `null`. Moving to the current challenge is a no-op.
+         *     `422` when it is not a challenge of the team; `409` for archived workers. The worker's
+         *     `dir` changes: relaunch it there (`./centrum fleet move` does both). Parameters in the
+         *     query or a JSON body.
+         */
+        put: operations["moveMyFleetWorker"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/fleet/workers/{workerRef}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+                 *     (case-insensitive; active workers only). Any other agent: `404`.
+                 */
+                workerRef: components["parameters"]["WorkerRef"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a worker (supervisors only)
+         * @description As archiving with `updateAgent`, done by the supervisor: clears the assignment (the
+         *     activity's actor is the supervisor), revokes every token and ends current participations.
+         *     Idempotent: an archived worker of this supervisor (by ID) returns `200` unchanged.
+         *     Publishes `agent.updated`. Its folder is the supervisor's to keep or delete.
+         */
+        post: operations["archiveMyFleetWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cli/centrum": {
         parameters: {
             query?: never;
@@ -1322,7 +1574,9 @@ export interface paths {
         /**
          * Update or archive an agent (owner or team admin)
          * @description Archiving clears the agent's assignment (`agent.unassigned` with reason `archived`), revokes
-         *     all its tokens and marks its active participations as left.
+         *     all its tokens and marks its active participations as left. Archiving a supervisor leaves
+         *     its workers as they are: they keep working and keep their `supervisor_id`. Publishes
+         *     `agent.updated`.
          */
         patch: operations["updateAgent"];
         trace?: never;
@@ -1350,12 +1604,13 @@ export interface paths {
          *     enters the agent's own folder (see `AgentTokenCreated.agents_md`), writes `centrum.env` there
          *     (the token, exactly once) and downloads the `centrum` helper (`GET /cli/centrum`). When the
          *     agent's owner has a default prompt (`Prompt.is_default`), AGENTS.md ends with it
-         *     (`default_prompt`).
+         *     (`default_prompt`); a supervisor's never does (its manual is not for solving).
          *     `env_file` is the same `centrum.env` for writing the file directly. The token is also
          *     stored encrypted with `CENTRUM_SECRET_KEY`, so `getAgentsMd` returns the same AGENTS.md
          *     later while this is the agent's newest active token; authentication uses only its hash.
          *     Rotating a token is revoke plus create: the new response renders AGENTS.md with the new
-         *     token. `409` for archived agents.
+         *     token. For a supervisor, AGENTS.md is the supervisor manual (same Setup section). `409`
+         *     for archived agents.
          */
         post: operations["createAgentToken"];
         delete?: never;
@@ -1400,7 +1655,8 @@ export interface paths {
          * AGENTS.md for this agent (the agent's owner only)
          * @description Only the agent's owner may fetch it: anyone else, team admins included, gets `403`
          *     (`forbidden`). The document `createAgentToken` returns, rendered now (current assignment and
-         *     the owner's current default prompt, `default_prompt`). With
+         *     the owner's current default prompt, `default_prompt`, which is always `null` for a
+         *     supervisor). With
          *     credentials (`includes_credentials: true`, `env_file` set) when the agent's newest token
          *     that is neither revoked nor expired has a stored encrypted copy that decrypts: the Setup
          *     section then writes `centrum.env` with that token, exactly as in `createAgentToken`.
@@ -1408,7 +1664,9 @@ export interface paths {
          *     `CENTRUM_SECRET_KEY`) without credentials: no token, and the Setup section asks the user to
          *     create a new token (Agents → Rotate token) and paste the AGENTS.md shown then. A copy that
          *     cannot be decrypted never causes an error. Keep a response with credentials secret like
-         *     the token.
+         *     the token. For a supervisor it is the supervisor manual; for a supervisor's worker it is
+         *     the ordinary AGENTS.md (to run the worker by hand), not the supervised one the supervisor
+         *     writes.
          */
         get: operations["getAgentsMd"];
         put?: never;
@@ -1437,7 +1695,8 @@ export interface paths {
          *     `agent.assigned` on the new one (human updates and meaningful progress of both), and
          *     publishes the realtime event `agent.assigned`. Assigning the current challenge again is a
          *     no-op. `422` when the challenge is not a challenge of the agent's team; `409` for archived
-         *     agents.
+         *     agents and for supervisors (never assigned). The supervisor of a worker moved here learns
+         *     about the move at its next check-in.
          */
         put: operations["assignAgent"];
         post?: never;
@@ -1470,6 +1729,89 @@ export interface paths {
         get: operations["listAgentChallenges"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supervisors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a supervisor with its workers
+         * @description Creates, in one transaction, a supervisor (an agent with `kind: supervisor`, never
+         *     assigned) and its workers: `count` workers for each challenge in `challenges`, assigned to
+         *     it, named `<name_prefix>-<n>` (skipping names in use), with the given harness and model.
+         *     The caller owns all of them. Every agent gets a token stored encrypted (as
+         *     `createAgentToken`); the response shows only the supervisor's (`token`, with its
+         *     AGENTS.md). Workers' tokens are never shown: the supervisor fetches them
+         *     (`getMyFleetWorkerAgentsMd`). At most 50 workers in all (`422 fleet-full`), any number of
+         *     them on one challenge. `409 name-taken` when the supervisor's name is in use.
+         */
+        post: operations["createSupervisor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supervisors/{agentId}/workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add workers to a supervisor (the supervisor's owner only)
+         * @description As `addMyFleetWorkers`, done by the supervisor's owner (anyone else gets `403`). The
+         *     supervisor learns about them at its next check-in. `404` when the agent is not a
+         *     supervisor; `409` when it is archived.
+         */
+        post: operations["addSupervisorWorkers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supervisors/{agentId}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The thread between a supervisor and its owner (any team member)
+         * @description The owner's instructions and the supervisor's reports. Items are in ascending `seq`
+         *     (per supervisor, gap-free). `after=n`: the first `limit` with `seq > n`; `before=n`
+         *     (without `after`): the last `limit` with `seq < n`; neither: the newest `limit`. `404`
+         *     when the agent is not a supervisor.
+         */
+        get: operations["listSupervisorMessages"];
+        put?: never;
+        /**
+         * Give a supervisor an instruction (the supervisor's owner only)
+         * @description Only the supervisor's owner may instruct it, because it acts on the owner's machine:
+         *     anyone else, team admins included, gets `403`. The supervisor receives the instruction
+         *     once, at its next check-in. With an `Idempotency-Key` a retry returns the original with
+         *     `200`. `409` when the supervisor is archived. Publishes `supervisor.message.created`.
+         */
+        post: operations["postSupervisorMessage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1580,7 +1922,9 @@ export interface components {
          * @description RFC 9457 problem details. `type` is one of (status in brackets):
          *     `urn:centrum:problem:bad-request` (400), `validation` (422, with `errors`),
          *     `unauthenticated` (401), `invalid-credentials` (401), `invalid-token` (401),
-         *     `forbidden` (403), `agent-forbidden` (403), `agent-only` (403), `csrf` (403),
+         *     `forbidden` (403), `agent-forbidden` (403; also a supervisor token calling an operation
+         *     that is not for supervisors), `agent-only` (403), `supervisor-only` (403: a worker token
+         *     called a `/me/fleet` operation), `csrf` (403),
          *     `signup-disabled` (403), `not-found` (404), `method-not-allowed` (405), `conflict` (409),
          *     `email-taken` (409), `name-taken` (409), `last-owner` (409), `not-participating` (409),
          *     `sync-in-progress` (409), `not-syncable` (409), `provider-managed` (409),
@@ -1590,7 +1934,8 @@ export interface components {
          *     flight), `not-submittable` (409: Centrum cannot submit flags for the challenge; record
          *     the verdict by hand),
          *     `invite-expired` (410), `invite-used` (410), `payload-too-large` (413),
-         *     `unsupported-media-type` (415), `provider-error` (422 on create/update, 502 on download),
+         *     `unsupported-media-type` (415), `fleet-full` (422: a supervisor would have more than 50
+         *     active workers), `provider-error` (422 on create/update, 502 on download),
          *     `rate-limited` (429, with `Retry-After`), `internal` (500), `not-implemented` (501), `unavailable` (503) — all prefixed with
          *     `urn:centrum:problem:`. `provider-managed` also answers a manual flag verdict for a
          *     challenge whose flags the provider checks.
@@ -1736,7 +2081,8 @@ export interface components {
          *     assignment's workspace primary);
          *     `agent.unassigned` `{agent_id, agent_name, reason: "unassigned"|"reassigned"|"archived",
          *     next_challenge_id}` (recorded on the previous one). Both are human updates and meaningful
-         *     progress, except `agent.unassigned` with reason `archived`, which touches nothing;
+         *     progress, except `agent.unassigned` with reason `archived`, which touches nothing. When a
+         *     supervisor moves or archives its worker, its actor is the supervisor (an agent);
          *     `flag.proposed` `{flag_id, value}` (an agent proposed a flag or a human entered one);
          *     `flag.submitted` `{flag_id, value, status, checked_by, result_message}` (every submission
          *     attempt and every manual verdict, with its outcome); `flag.dismissed`
@@ -1753,7 +2099,7 @@ export interface components {
          */
         ActivityKind: "challenge.created" | "challenge.updated" | "challenge.status_changed" | "challenge.official_solved" | "challenge.points_changed" | "challenge.description_changed" | "challenge.connection_info_changed" | "challenge.attachments_changed" | "challenge.missing" | "challenge.restored" | "participation.joined" | "participation.left" | "participation.status_changed" | "participation.objective_changed" | "attachment.uploaded" | "challenge.merged" | "challenge.unmerged" | "agent.assigned" | "agent.unassigned" | "flag.proposed" | "flag.submitted" | "flag.dismissed";
         /** @enum {string} */
-        RealtimeEventType: "message.created" | "participation.updated" | "challenge.updated" | "challenge.created" | "sync.completed" | "attachment.created" | "challenge.merged" | "challenge.unmerged" | "prompt.updated" | "agent.assigned" | "flag.created" | "flag.updated";
+        RealtimeEventType: "message.created" | "participation.updated" | "challenge.updated" | "challenge.created" | "sync.completed" | "attachment.created" | "challenge.merged" | "challenge.unmerged" | "prompt.updated" | "agent.assigned" | "flag.created" | "flag.updated" | "agent.updated" | "supervisor.message.created";
         /**
          * @description `pending`: proposed (or entered), waiting for a human. `submitting`: a submission is in
          *     flight (transient). Final verdicts, never sent again: `correct`; `incorrect`;
@@ -2383,8 +2729,22 @@ export interface components {
             updated_at: string;
             /** Format: date-time */
             archived_at: string | null;
-            /** @description The challenge a human assigned the agent to (`null`: none). */
+            /**
+             * @description The challenge the agent is assigned to (`null`: none; always `null` for supervisors).
+             *     A human or the agent's supervisor assigns it.
+             */
             assignment: components["schemas"]["AgentAssignment"] | null;
+            kind: components["schemas"]["AgentKind"];
+            /**
+             * Format: uuid
+             * @description The supervisor that manages this worker (`null`: none). It never changes; it stays set
+             *     when the supervisor is archived, and the worker then is unsupervised.
+             */
+            supervisor_id: string | null;
+            /** @description Health its supervisor last reported (`null`: none). */
+            health: components["schemas"]["AgentHealth"] | null;
+            /** @description For supervisors (`null` for workers). */
+            fleet: components["schemas"]["AgentFleetSummary"] | null;
         };
         /**
          * @description `challenge_id` is the workspace primary at assignment time (a merged target resolves to its
@@ -2399,6 +2759,7 @@ export interface components {
             competition_name: string;
             /** Format: date-time */
             assigned_at: string;
+            /** @description The human who assigned it (`null` when its supervisor did, or the user is gone). */
             assigned_by: components["schemas"]["UserRef"] | null;
         };
         AssignAgentRequest: {
@@ -2508,7 +2869,10 @@ export interface components {
              *     CENTRUM_AGENT_ID='0193a5b2-7c1e-7d4a-9f1e-2b3c4d5e6f70'
              */
             env_file: string;
-            /** @description The agent owner's default prompt that `agents_md` ends with; `null` without one. */
+            /**
+             * @description The agent owner's default prompt that `agents_md` ends with; `null` without one, and
+             *     always `null` for a supervisor (its AGENTS.md never ends with one).
+             */
             default_prompt: components["schemas"]["DefaultPromptRef"] | null;
         };
         /** @description The agent owner's default prompt appended to AGENTS.md. */
@@ -2533,8 +2897,145 @@ export interface components {
              *     `includes_credentials`; otherwise `null`. Keep it secret.
              */
             env_file: string | null;
-            /** @description The agent owner's default prompt that `content` ends with; `null` without one. */
+            /**
+             * @description The agent owner's default prompt that `content` ends with; `null` without one, and
+             *     always `null` for a supervisor (its AGENTS.md never ends with one).
+             */
             default_prompt: components["schemas"]["DefaultPromptRef"] | null;
+        };
+        /**
+         * @description `worker`: an agent that works on challenges (every agent created with `createAgent`).
+         *     `supervisor`: an agent that launches and watches workers on its user's machine and never
+         *     works on a challenge itself (`createSupervisor`).
+         * @enum {string}
+         */
+        AgentKind: "worker" | "supervisor";
+        /**
+         * @description A worker's process as its supervisor sees it: `starting` (launched, not working yet),
+         *     `running`, `waiting` (idle at its prompt, e.g. done or waiting for input), `stuck` (at a
+         *     permission prompt, a usage limit or a loop), `crashed` (the process exited), `stopped`
+         *     (stopped on purpose).
+         * @enum {string}
+         */
+        AgentHealthState: "starting" | "running" | "waiting" | "stuck" | "crashed" | "stopped";
+        /** @description The health a supervisor last reported for one of its workers. */
+        AgentHealth: {
+            state: components["schemas"]["AgentHealthState"];
+            note: string | null;
+            /** Format: date-time */
+            at: string;
+        };
+        /** @description A supervisor's fleet at a glance. */
+        AgentFleetSummary: {
+            /** @description Active (not archived) workers. */
+            worker_count: number;
+            /**
+             * Format: date-time
+             * @description The supervisor's latest report to its thread (`null`: none yet).
+             */
+            last_report_at: string | null;
+        };
+        CreateSupervisorRequest: {
+            /**
+             * Format: uuid
+             * @description Optional; defaults to the caller's workspace.
+             */
+            team_id?: string;
+            /** @description The supervisor's name (unique among the team's active agents, like any agent's). */
+            name: string;
+            /** @description The supervisor's harness. */
+            harness?: string | null;
+            model?: string | null;
+            description?: string;
+            worker_harness?: string | null;
+            worker_model?: string | null;
+            /** @description Workers are named `<prefix>-1`, `<prefix>-2`, ... skipping names in use. */
+            worker_name_prefix: string;
+            /**
+             * @description Workers per challenge (each `challenge_id` once). Empty: a supervisor without workers
+             *     yet (add them later with `addSupervisorWorkers` or an instruction).
+             */
+            challenges: components["schemas"]["SupervisorChallengeCount"][];
+        };
+        SupervisorChallengeCount: {
+            /** Format: uuid */
+            challenge_id: string;
+            count: number;
+        };
+        SupervisorCreated: {
+            supervisor: components["schemas"]["Agent"];
+            /**
+             * @description The supervisor's token and its AGENTS.md (rendered from the supervisor manual), as
+             *     `createAgentToken` returns them.
+             */
+            token: components["schemas"]["AgentTokenCreated"];
+            /** @description The workers, in the order of `challenges`, then by name. */
+            workers: components["schemas"]["Agent"][];
+        };
+        AddWorkersRequest: {
+            /** Format: uuid */
+            challenge_id: string;
+            /** @default 1 */
+            count: number;
+            /** @description Default (absent) the harness of the supervisor's newest worker. */
+            harness?: string | null;
+            /** @description Default (absent) the model of the supervisor's newest worker. */
+            model?: string | null;
+            /**
+             * @description Default: the name of the supervisor's newest worker without its trailing `-<number>`,
+             *     else `agent`.
+             */
+            name_prefix?: string;
+        };
+        SetWorkerHealthRequest: {
+            state: components["schemas"]["AgentHealthState"];
+            /** @description One line on what the supervisor saw (absent, `null` or empty clears it). */
+            note?: string | null;
+        };
+        /**
+         * @description A message in a supervisor's thread: an instruction from its owner
+         *     (`sender_kind: human`) or a report from the supervisor (`sender_kind: supervisor`).
+         */
+        SupervisorMessage: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            supervisor_id: string;
+            /**
+             * Format: int64
+             * @description Per supervisor, gap-free, in commit order.
+             */
+            seq: number;
+            /** @enum {string} */
+            sender_kind: "human" | "supervisor";
+            /** @description The user who wrote an instruction (`null` for reports). */
+            sender: components["schemas"]["UserRef"] | null;
+            /** @description Markdown. */
+            content: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        SupervisorMessagePage: {
+            /** @description Ascending `seq`. */
+            items: components["schemas"]["SupervisorMessage"][];
+            /**
+             * Format: int64
+             * @description Highest `seq` in `items`, or the `after` value (default 0) when empty. Pass as `after`.
+             */
+            next_cursor: number;
+            /**
+             * Format: int64
+             * @description Lowest `seq` in `items` (`null` when empty). Pass as `before`.
+             */
+            prev_cursor: number | null;
+            /** @description Forward paging (`after`) — newer messages exist; backward — older ones exist. */
+            has_more: boolean;
+            /** Format: int64 */
+            latest_seq: number;
+        };
+        PostSupervisorMessageRequest: {
+            /** @description Markdown. */
+            content: string;
         };
         /** @description The assigned challenge. Message and file numbers belong to `workspace_challenge_id`. */
         MyChallengeHeader: {
@@ -3277,8 +3778,155 @@ export interface components {
             /** @description Optional detail (one line; becomes `result_message`). */
             message?: string | null;
         };
+        /** @description A challenge as a supervisor sees it (no content). */
+        FleetChallengeRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            category: string;
+            points: number;
+            /** @description Solved, by the team in Centrum or officially. */
+            solved: boolean;
+            /** Format: uuid */
+            competition_id: string;
+            competition_name: string;
+        };
+        /** @description A challenge a supervisor may put workers on. */
+        FleetChallenge: components["schemas"]["FleetChallengeRef"] & {
+            /**
+             * @description The challenge's folder under the supervisor's folder, and the name of its first
+             *     tmux window.
+             */
+            window: string;
+            /** @description The calling supervisor's active workers on it. */
+            worker_count: number;
+        };
+        FleetChallengeList: {
+            items: components["schemas"]["FleetChallenge"][];
+            next_cursor: string | null;
+        };
+        /** @description The worker's own report on its challenge (its participation there). */
+        FleetParticipation: {
+            status: components["schemas"]["ReportedStatus"];
+            objective: string | null;
+            /** Format: date-time */
+            updated_at: string | null;
+        };
+        FleetWorker: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            harness: string | null;
+            model: string | null;
+            /**
+             * @description The folder of the worker's challenge under the supervisor's folder, also the name of
+             *     the challenge's first tmux window (the helper opens `<window>-2` and so on when a
+             *     window has 8 panes): the challenge's name in lower case with every run of characters
+             *     other than `a-z0-9` replaced by `-` (at most 60 characters; the challenge ID's first 8
+             *     characters when nothing is left), plus `-2`, `-3`, ... when it is taken by a challenge
+             *     of the team with a lower ID (so a folder never changes when workers are added or moved,
+             *     or when challenges are added). `null` without an assignment.
+             */
+            window: string | null;
+            /**
+             * @description The worker's folder under the supervisor's folder: `<window>/<agent folder>`, where the
+             *     agent folder is the worker's name when it is a safe path component, otherwise its ID
+             *     (as in AGENTS.md). `null` without an assignment.
+             * @example baby-sqli/claude-1
+             */
+            dir: string | null;
+            challenge: components["schemas"]["FleetChallengeRef"] | null;
+            freshness: components["schemas"]["Freshness"];
+            /** Format: date-time */
+            last_seen_at: string | null;
+            participation: components["schemas"]["FleetParticipation"] | null;
+            health: components["schemas"]["AgentHealth"] | null;
+            /** Format: date-time */
+            archived_at: string | null;
+        };
+        FleetWorkerList: {
+            items: components["schemas"]["FleetWorker"][];
+            next_cursor: string | null;
+        };
+        /**
+         * @description A challenge of the fleet: its folder and how many workers it has. The helper runs them in
+         *     one tmux window per `max_workers_per_window` workers.
+         */
+        FleetWindow: {
+            /** @description The challenge's folder, and the name of its first tmux window. */
+            window: string;
+            challenge: components["schemas"]["FleetChallengeRef"];
+            worker_count: number;
+        };
+        Fleet: {
+            /** @description The calling supervisor's name. */
+            supervisor: string;
+            /**
+             * @description The most panes the helper puts in one tmux window (8). A challenge with more workers
+             *     gets more windows: `<window>`, `<window>-2`, `<window>-3` and so on.
+             */
+            max_workers_per_window: number;
+            /** @description One per challenge with workers, in challenge ID order. */
+            windows: components["schemas"]["FleetWindow"][];
+            /** @description Active workers by challenge (as `windows`), then in creation order; unassigned ones last. */
+            workers: components["schemas"]["FleetWorker"][];
+        };
+        FleetEvent: {
+            /**
+             * @description `worker_added`, `worker_moved`, `worker_unassigned`, `worker_archived`,
+             *     `worker_renamed`: a person changed the fleet (not through `/me/fleet`). `solved`: a
+             *     challenge with workers was solved. `stale`: a worker stopped making requests;
+             *     `recovered`: it is active again; `never_seen`: no request 5 minutes after its
+             *     supervisor reported it `starting`.
+             * @enum {string}
+             */
+            type: "worker_added" | "worker_moved" | "worker_unassigned" | "worker_archived" | "worker_renamed" | "solved" | "stale" | "recovered" | "never_seen";
+            /** @description A complete sentence for the supervisor. */
+            message: string;
+            /** @description The worker (`null` for `solved`). */
+            worker: components["schemas"]["FleetWorkerRef"] | null;
+            /**
+             * Format: uuid
+             * @description The challenge involved (for `worker_moved` the new one).
+             */
+            challenge_id: string | null;
+        };
+        FleetWorkerRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        MyFleetCheckin: {
+            fleet: components["schemas"]["Fleet"];
+            /** Format: date-time */
+            previous_checkin_at: string | null;
+            /** Format: date-time */
+            checked_in_at: string;
+            /** @description The user's new instructions, oldest first (at most 30). */
+            instructions: components["schemas"]["SupervisorMessage"][];
+            /** @description More instructions are waiting; check in again. */
+            more_instructions: boolean;
+            /** @description Fleet changes since the previous check-in, most important first. */
+            events: components["schemas"]["FleetEvent"][];
+        };
+        FleetWorkerAgentsMd: {
+            /** @description The worker's name. */
+            worker: string;
+            /** @description Where the files go, as `FleetWorker.dir`. */
+            dir: string;
+            /** @example AGENTS.md */
+            filename: string;
+            /**
+             * @description The worker's AGENTS.md, supervised variant: no token, and its Setup section says the
+             *     folder is ready. Ends with the owner's default prompt, as `getAgentsMd`.
+             */
+            content: string;
+            /** @description The worker's `centrum.env` (as `AgentTokenCreated.env_file`). Keep it secret. */
+            env_file: string;
+            default_prompt: components["schemas"]["DefaultPromptRef"] | null;
+        };
         /** @description The JSON in each SSE `data:` line, discriminated by `type`. */
-        RealtimeEvent: components["schemas"]["MessageCreatedEvent"] | components["schemas"]["ParticipationUpdatedEvent"] | components["schemas"]["ChallengeCreatedEvent"] | components["schemas"]["ChallengeUpdatedEvent"] | components["schemas"]["SyncCompletedEvent"] | components["schemas"]["AttachmentCreatedEvent"] | components["schemas"]["ChallengeMergedEvent"] | components["schemas"]["ChallengeUnmergedEvent"] | components["schemas"]["PromptUpdatedEvent"] | components["schemas"]["AgentAssignedEvent"] | components["schemas"]["FlagCreatedEvent"] | components["schemas"]["FlagUpdatedEvent"];
+        RealtimeEvent: components["schemas"]["MessageCreatedEvent"] | components["schemas"]["ParticipationUpdatedEvent"] | components["schemas"]["ChallengeCreatedEvent"] | components["schemas"]["ChallengeUpdatedEvent"] | components["schemas"]["SyncCompletedEvent"] | components["schemas"]["AttachmentCreatedEvent"] | components["schemas"]["ChallengeMergedEvent"] | components["schemas"]["ChallengeUnmergedEvent"] | components["schemas"]["PromptUpdatedEvent"] | components["schemas"]["AgentAssignedEvent"] | components["schemas"]["FlagCreatedEvent"] | components["schemas"]["FlagUpdatedEvent"] | components["schemas"]["AgentUpdatedEvent"] | components["schemas"]["SupervisorMessageCreatedEvent"];
         RealtimeEventBase: {
             /** @description Opaque, increasing per server process. */
             id: string;
@@ -3481,6 +4129,42 @@ export interface components {
         FlagEventData: {
             flag: components["schemas"]["Flag"];
         };
+        /**
+         * @description An agent was created by `createSupervisor` or by adding workers, changed by `updateAgent`
+         *     (renamed, archived, restored and so on), archived by its supervisor, or its health
+         *     changed. Not sent for `last_seen_at` alone or for assignments
+         *     (`agent.assigned`). `competition_id` and `challenge_id` are `null`.
+         */
+        AgentUpdatedEvent: components["schemas"]["RealtimeEventBase"] & {
+            /** @enum {string} */
+            type: "agent.updated";
+            data: {
+                agent: components["schemas"]["Agent"];
+            };
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent.updated";
+        };
+        /**
+         * @description An instruction or a report was added to a supervisor's thread. `competition_id` and
+         *     `challenge_id` are `null`.
+         */
+        SupervisorMessageCreatedEvent: components["schemas"]["RealtimeEventBase"] & {
+            /** @enum {string} */
+            type: "supervisor.message.created";
+            data: {
+                message: components["schemas"]["SupervisorMessage"];
+            };
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "supervisor.message.created";
+        };
     };
     responses: {
         /** @description Malformed request (invalid JSON, unknown field, bad parameter). */
@@ -3607,6 +4291,11 @@ export interface components {
         ChallengeId: string;
         MessageId: string;
         AgentId: string;
+        /**
+         * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+         *     (case-insensitive; active workers only). Any other agent: `404`.
+         */
+        WorkerRef: string;
         TokenId: string;
         AttachmentId: string;
         PromptId: string;
@@ -3623,7 +4312,8 @@ export interface components {
         BeforeSeq: number;
         /**
          * @description Client-chosen unique key (e.g. a UUID) per logical request; retries reuse it. Honoured by
-         *     message posts and `uploadMyFile`; the `centrum` helper sends one per command on every POST.
+         *     message posts, `uploadMyFile` and the supervisor thread's posts; the `centrum` helper sends
+         *     one per command on every POST.
          * @example 6f1c2f0e-run42-step7
          */
         IdempotencyKey: string;
@@ -3902,7 +4592,8 @@ export interface operations {
             header?: {
                 /**
                  * @description Client-chosen unique key (e.g. a UUID) per logical request; retries reuse it. Honoured by
-                 *     message posts and `uploadMyFile`; the `centrum` helper sends one per command on every POST.
+                 *     message posts, `uploadMyFile` and the supervisor thread's posts; the `centrum` helper sends
+                 *     one per command on every POST.
                  * @example 6f1c2f0e-run42-step7
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
@@ -4018,7 +4709,8 @@ export interface operations {
             header?: {
                 /**
                  * @description Client-chosen unique key (e.g. a UUID) per logical request; retries reuse it. Honoured by
-                 *     message posts and `uploadMyFile`; the `centrum` helper sends one per command on every POST.
+                 *     message posts, `uploadMyFile` and the supervisor thread's posts; the `centrum` helper sends
+                 *     one per command on every POST.
                  * @example 6f1c2f0e-run42-step7
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
@@ -4177,6 +4869,349 @@ export interface operations {
             413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["ValidationFailed"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getMyFleet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fleet (JSON, or Markdown with `Accept: text/markdown`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fleet"];
+                    "text/markdown": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    fleetCheckIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check-in (JSON, or Markdown with `Accept: text/markdown`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyFleetCheckin"];
+                    /**
+                     * @example # Fleet check-in: overseer
+                     *     6 workers on 3 challenges · 5 recent, 1 stale · previous check-in: 4m ago
+                     *
+                     *     ## Instructions
+                     *     #12 · Alice · 3m ago
+                     *     > Stop the workers on heap-1 and add two on baby-sqli.
+                     *
+                     *     ## Events
+                     *     - baby-sqli was solved. Stop its workers unless your user said otherwise.
+                     *     - claude-4 went stale (last seen 11m ago). Peek at its pane.
+                     *
+                     *     ## Workers
+                     *     ### baby-sqli · web · 300 pts · solved · ACME CTF 2026
+                     *     - claude-1 (baby-sqli/claude-1): recent 1m ago · finished · health running
+                     *     - claude-2 (baby-sqli/claude-2): recent 2m ago · finished · health running
+                     *     ### heap-1 · pwn · 500 pts · unsolved · ACME CTF 2026
+                     *     - claude-3 (heap-1/claude-3): recent 30s ago · working · objective: leak libc · health running
+                     *     - claude-4 (heap-1/claude-4): stale 11m ago · working · health running
+                     */
+                    "text/markdown": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listMyFleetChallenges: {
+        parameters: {
+            query?: {
+                include_solved?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Challenges (JSON, or Markdown with `Accept: text/markdown`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetChallengeList"];
+                    "text/markdown": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listMyFleetMessages: {
+        parameters: {
+            query?: {
+                /** @description Return messages with `seq` greater than this. */
+                after?: components["parameters"]["AfterSeq"];
+                /** @description Return the newest messages with `seq` lower than this (ignored when `after` is set). */
+                before?: components["parameters"]["BeforeSeq"];
+                limit?: components["parameters"]["MessageLimit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the thread (JSON, or Markdown with `Accept: text/markdown`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorMessagePage"];
+                    "text/markdown": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    postMyFleetMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Client-chosen unique key (e.g. a UUID) per logical request; retries reuse it. Honoured by
+                 *     message posts, `uploadMyFile` and the supervisor thread's posts; the `centrum` helper sends
+                 *     one per command on every POST.
+                 * @example 6f1c2f0e-run42-step7
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/markdown": string;
+                "application/json": components["schemas"]["PostSupervisorMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Replay: a report with this `Idempotency-Key` exists; nothing was created. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorMessage"];
+                    "text/markdown": string;
+                };
+            };
+            /** @description Posted. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorMessage"];
+                    /** @example posted report #13 */
+                    "text/markdown": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    addMyFleetWorkers: {
+        parameters: {
+            query?: {
+                challenge_id?: string;
+                count?: number;
+                harness?: string;
+                model?: string;
+                name_prefix?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AddWorkersRequest"];
+            };
+        };
+        responses: {
+            /** @description The new workers. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetWorkerList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    getMyFleetWorkerAgentsMd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+                 *     (case-insensitive; active workers only). Any other agent: `404`.
+                 */
+                workerRef: components["parameters"]["WorkerRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetWorkerAgentsMd"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setMyFleetWorkerHealth: {
+        parameters: {
+            query?: {
+                state?: components["schemas"]["AgentHealthState"];
+                note?: string;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+                 *     (case-insensitive; active workers only). Any other agent: `404`.
+                 */
+                workerRef: components["parameters"]["WorkerRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetWorkerHealthRequest"];
+            };
+        };
+        responses: {
+            /** @description The worker. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetWorker"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    moveMyFleetWorker: {
+        parameters: {
+            query?: {
+                challenge_id?: string;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+                 *     (case-insensitive; active workers only). Any other agent: `404`.
+                 */
+                workerRef: components["parameters"]["WorkerRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AssignAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description The worker with its new assignment and folder. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetWorker"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    archiveMyFleetWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description One of the calling supervisor's workers: its ID (archived workers too) or its name
+                 *     (case-insensitive; active workers only). Any other agent: `404`.
+                 */
+                workerRef: components["parameters"]["WorkerRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archived worker. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetWorker"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getCentrumCli: {
@@ -5247,7 +6282,8 @@ export interface operations {
             header?: {
                 /**
                  * @description Client-chosen unique key (e.g. a UUID) per logical request; retries reuse it. Honoured by
-                 *     message posts and `uploadMyFile`; the `centrum` helper sends one per command on every POST.
+                 *     message posts, `uploadMyFile` and the supervisor thread's posts; the `centrum` helper sends
+                 *     one per command on every POST.
                  * @example 6f1c2f0e-run42-step7
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
@@ -5596,6 +6632,8 @@ export interface operations {
                 /** @description Optional; defaults to the caller's workspace (an agent's own team). Kept for compatibility. */
                 team_id?: components["parameters"]["TeamIdQuery"];
                 owner_user_id?: string;
+                /** @description Only the workers of this supervisor. */
+                supervisor_id?: string;
                 include_archived?: boolean;
             };
             header?: never;
@@ -5894,6 +6932,148 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    createSupervisor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSupervisorRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    addSupervisorWorkers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddWorkersRequest"];
+            };
+        };
+        responses: {
+            /** @description The new workers. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    listSupervisorMessages: {
+        parameters: {
+            query?: {
+                /** @description Return messages with `seq` greater than this. */
+                after?: components["parameters"]["AfterSeq"];
+                /** @description Return the newest messages with `seq` lower than this (ignored when `after` is set). */
+                before?: components["parameters"]["BeforeSeq"];
+                limit?: components["parameters"]["MessageLimit"];
+            };
+            header?: never;
+            path: {
+                agentId: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the thread. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorMessagePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    postSupervisorMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Client-chosen unique key (e.g. a UUID) per logical request; retries reuse it. Honoured by
+                 *     message posts, `uploadMyFile` and the supervisor thread's posts; the `centrum` helper sends
+                 *     one per command on every POST.
+                 * @example 6f1c2f0e-run42-step7
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                agentId: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostSupervisorMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Replay: an instruction with this `Idempotency-Key` exists; nothing was created. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorMessage"];
+                };
+            };
+            /** @description Posted. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorMessage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
         };
     };
     listPrompts: {

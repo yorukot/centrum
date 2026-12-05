@@ -57,7 +57,7 @@ SELECT id, name FROM teams ORDER BY created_at, id LIMIT 1;
 -- Resolves a bearer token. The owner must still be a member of the agent's team.
 -- name: AuthGetAgentToken :one
 SELECT k.id AS token_id, k.agent_id, k.expires_at, k.revoked_at, k.last_used_at,
-       a.team_id, a.owner_user_id, a.name AS agent_name, a.archived_at,
+       a.team_id, a.owner_user_id, a.name AS agent_name, a.kind AS agent_kind, a.archived_at,
        a.last_seen_at AS agent_last_seen_at
 FROM agent_tokens k
 JOIN agents a ON a.id = k.agent_id
@@ -78,8 +78,16 @@ SELECT sqlc.embed(agents),
          WHERE p.agent_id = agents.id AND p.left_at IS NULL) AS current_participation_count,
        (SELECT count(*) FROM agent_tokens k
          WHERE k.agent_id = agents.id AND k.revoked_at IS NULL
-           AND (k.expires_at IS NULL OR k.expires_at > now())) AS active_token_count
+           AND (k.expires_at IS NULL OR k.expires_at > now())) AS active_token_count,
+       (SELECT count(*) FROM agents w
+         WHERE w.supervisor_id = agents.id AND w.archived_at IS NULL) AS fleet_worker_count,
+       lr.created_at AS fleet_last_report_at
 FROM agents
 JOIN users u ON u.id = agents.owner_user_id
 JOIN teams t ON t.id = agents.team_id
+-- lr: a supervisor's latest report.
+LEFT JOIN supervisor_messages lr ON lr.id = (
+    SELECT m.id FROM supervisor_messages m
+    WHERE m.supervisor_id = agents.id AND m.sender_user_id IS NULL
+    ORDER BY m.seq DESC LIMIT 1)
 WHERE agents.id = @id;

@@ -94,17 +94,24 @@ func (q *Queries) AuthDeleteSessionByTokenHash(ctx context.Context, tokenHash []
 }
 
 const authGetAgentForMe = `-- name: AuthGetAgentForMe :one
-SELECT agents.id, agents.team_id, agents.owner_user_id, agents.name, agents.harness, agents.model, agents.description, agents.last_seen_at, agents.created_at, agents.updated_at, agents.archived_at, agents.assigned_challenge_id, agents.assigned_at, agents.assigned_by_user_id, agents.checkin_challenge_id, agents.checkin_at, agents.checkin_state,
+SELECT agents.id, agents.team_id, agents.owner_user_id, agents.name, agents.harness, agents.model, agents.description, agents.last_seen_at, agents.created_at, agents.updated_at, agents.archived_at, agents.assigned_challenge_id, agents.assigned_at, agents.assigned_by_user_id, agents.checkin_challenge_id, agents.checkin_at, agents.checkin_state, agents.kind, agents.supervisor_id, agents.health_state, agents.health_note, agents.health_at, agents.fleet_cursor,
        u.display_name AS owner_display_name,
        t.name AS team_name,
        (SELECT count(*) FROM challenge_participants p
          WHERE p.agent_id = agents.id AND p.left_at IS NULL) AS current_participation_count,
        (SELECT count(*) FROM agent_tokens k
          WHERE k.agent_id = agents.id AND k.revoked_at IS NULL
-           AND (k.expires_at IS NULL OR k.expires_at > now())) AS active_token_count
+           AND (k.expires_at IS NULL OR k.expires_at > now())) AS active_token_count,
+       (SELECT count(*) FROM agents w
+         WHERE w.supervisor_id = agents.id AND w.archived_at IS NULL) AS fleet_worker_count,
+       lr.created_at AS fleet_last_report_at
 FROM agents
 JOIN users u ON u.id = agents.owner_user_id
 JOIN teams t ON t.id = agents.team_id
+LEFT JOIN supervisor_messages lr ON lr.id = (
+    SELECT m.id FROM supervisor_messages m
+    WHERE m.supervisor_id = agents.id AND m.sender_user_id IS NULL
+    ORDER BY m.seq DESC LIMIT 1)
 WHERE agents.id = $1
 `
 
@@ -114,8 +121,11 @@ type AuthGetAgentForMeRow struct {
 	TeamName                  string
 	CurrentParticipationCount int64
 	ActiveTokenCount          int64
+	FleetWorkerCount          int64
+	FleetLastReportAt         *time.Time
 }
 
+// lr: a supervisor's latest report.
 func (q *Queries) AuthGetAgentForMe(ctx context.Context, id uuid.UUID) (AuthGetAgentForMeRow, error) {
 	row := q.db.QueryRow(ctx, authGetAgentForMe, id)
 	var i AuthGetAgentForMeRow
@@ -137,17 +147,25 @@ func (q *Queries) AuthGetAgentForMe(ctx context.Context, id uuid.UUID) (AuthGetA
 		&i.Agent.CheckinChallengeID,
 		&i.Agent.CheckinAt,
 		&i.Agent.CheckinState,
+		&i.Agent.Kind,
+		&i.Agent.SupervisorID,
+		&i.Agent.HealthState,
+		&i.Agent.HealthNote,
+		&i.Agent.HealthAt,
+		&i.Agent.FleetCursor,
 		&i.OwnerDisplayName,
 		&i.TeamName,
 		&i.CurrentParticipationCount,
 		&i.ActiveTokenCount,
+		&i.FleetWorkerCount,
+		&i.FleetLastReportAt,
 	)
 	return i, err
 }
 
 const authGetAgentToken = `-- name: AuthGetAgentToken :one
 SELECT k.id AS token_id, k.agent_id, k.expires_at, k.revoked_at, k.last_used_at,
-       a.team_id, a.owner_user_id, a.name AS agent_name, a.archived_at,
+       a.team_id, a.owner_user_id, a.name AS agent_name, a.kind AS agent_kind, a.archived_at,
        a.last_seen_at AS agent_last_seen_at
 FROM agent_tokens k
 JOIN agents a ON a.id = k.agent_id
@@ -164,6 +182,7 @@ type AuthGetAgentTokenRow struct {
 	TeamID          uuid.UUID
 	OwnerUserID     uuid.UUID
 	AgentName       string
+	AgentKind       string
 	ArchivedAt      *time.Time
 	AgentLastSeenAt *time.Time
 }
@@ -181,6 +200,7 @@ func (q *Queries) AuthGetAgentToken(ctx context.Context, tokenHash []byte) (Auth
 		&i.TeamID,
 		&i.OwnerUserID,
 		&i.AgentName,
+		&i.AgentKind,
 		&i.ArchivedAt,
 		&i.AgentLastSeenAt,
 	)

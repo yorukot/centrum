@@ -243,3 +243,104 @@ func TestInstructionsAppended(t *testing.T) {
 		t.Fatalf("appended section:\n%s", out[len(plain):])
 	}
 }
+
+// TestEmbeddedSupervisorTemplateInSync fails when the embedded copy differs
+// from the canonical integrations/SUPERVISOR.md.tmpl.
+func TestEmbeddedSupervisorTemplateInSync(t *testing.T) {
+	canonical, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "integrations", "SUPERVISOR.md.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(canonical) != supervisorText {
+		t.Fatal("internal/agent/agentsmd/SUPERVISOR.md.tmpl is out of date; run `go generate ./internal/agent/agentsmd` in backend/")
+	}
+}
+
+// golden compares got with testdata/name (-update rewrites it).
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run go test ./internal/agent/agentsmd -run Golden -update)", err)
+	}
+	if got != string(want) {
+		t.Errorf("render differs from testdata/%s:\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
+	}
+}
+
+// TestGoldenSupervisor pins the supervisor's manual with credentials: the
+// token exactly once (in Setup), no assignment, and short enough to read.
+func TestGoldenSupervisor(t *testing.T) {
+	d := testData()
+	d.AgentName = "overseer"
+	d.Setup = NewSetup(testEnv(d))
+	out, err := RenderSupervisor(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "supervisor.md", out)
+	if n := strings.Count(out, testToken); n != 1 {
+		t.Errorf("token occurs %d times, want 1", n)
+	}
+	if n := strings.Count(out, "\n"); n > 110 {
+		t.Errorf("the supervisor manual has %d lines, want at most 110", n)
+	}
+	for _, want := range []string{"./centrum fleet checkin", "./centrum fleet up", "GET /me/fleet", "cd overseer"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the supervisor manual lacks %q", want)
+		}
+	}
+	d.Setup = nil
+	plain, err := RenderSupervisor(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain, "ctm_") || !strings.Contains(plain, "No credentials in this copy") {
+		t.Error("a supervisor manual without credentials must ask for a new token and hold no token")
+	}
+}
+
+// TestGoldenSupervised pins the variant for a supervisor's worker: no token
+// and no Setup commands; the rest is the ordinary manual.
+func TestGoldenSupervised(t *testing.T) {
+	d := testData()
+	d.Supervised = true
+	d.Assignment = &Assignment{ChallengeID: "0193a5b2-0000-7000-8000-000000000001", ChallengeName: "baby-sqli", CompetitionName: "ACME CTF"}
+	out, err := Render(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "supervised.md", out)
+	if strings.Contains(out, "ctm_") || strings.Contains(out, "cat > centrum.env") || strings.Contains(out, "No credentials") {
+		t.Error("the supervised variant must not hold a token, setup commands or a request for a token")
+	}
+	for _, want := range []string{"A supervisor runs you", "Your supervisor already set up this folder"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the supervised variant lacks %q", want)
+		}
+	}
+	d.Supervised = false
+	if plain, _ := Render(d); strings.Contains(plain, "supervisor") {
+		t.Error("the ordinary AGENTS.md mentions a supervisor")
+	}
+}
+
+func TestChallengeDir(t *testing.T) {
+	const id = "0193a5b2-7c1e-7d4a-9f1e-2b3c4d5e6f70"
+	long := strings.Repeat("ab-", 30)
+	for name, want := range map[string]string{
+		"baby-sqli": "baby-sqli", "Baby SQLi!": "baby-sqli", "  heap  1 ": "heap-1", "../../etc": "etc",
+		"日本語": "0193a5b2", "": "0193a5b2", "---": "0193a5b2", "naïve": "na-ve", "A_B.C": "a-b-c",
+		long: strings.TrimRight(long[:60], "-"),
+	} {
+		if got := ChallengeDir(name, id); got != want {
+			t.Errorf("ChallengeDir(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

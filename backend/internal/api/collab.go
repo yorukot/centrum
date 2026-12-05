@@ -29,8 +29,29 @@ type Agent struct {
 	CreatedAt                 time.Time        `json:"created_at"`
 	UpdatedAt                 time.Time        `json:"updated_at"`
 	ArchivedAt                *time.Time       `json:"archived_at"`
-	// Assignment is the challenge a human assigned the agent to (nil: none).
+	// Assignment is the challenge a human or the agent's supervisor
+	// assigned it to (nil: none; always nil for supervisors).
 	Assignment *AgentAssignment `json:"assignment"`
+	Kind       domain.AgentKind `json:"kind"`
+	// SupervisorID is the supervisor managing this worker (nil: none).
+	SupervisorID *uuid.UUID `json:"supervisor_id"`
+	// Health is what the supervisor last reported (nil: nothing).
+	Health *AgentHealth `json:"health"`
+	// Fleet is set for supervisors only.
+	Fleet *AgentFleetSummary `json:"fleet"`
+}
+
+// AgentHealth is a worker's health as its supervisor last reported it.
+type AgentHealth struct {
+	State domain.HealthState `json:"state"`
+	Note  *string            `json:"note"`
+	At    time.Time          `json:"at"`
+}
+
+// AgentFleetSummary is a supervisor's fleet at a glance.
+type AgentFleetSummary struct {
+	WorkerCount  int64      `json:"worker_count"`
+	LastReportAt *time.Time `json:"last_report_at"`
 }
 
 // AgentAssignment is an agent's current assignment.

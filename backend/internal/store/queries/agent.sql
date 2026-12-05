@@ -1,12 +1,15 @@
 -- Owned by internal/agent. Query names are prefixed with "Agent".
 
+-- kind is 'worker' or 'supervisor'; supervisor_id is set for a supervisor's
+-- workers only (see (docs/src/content/docs/agents/supervisor.md)).
 -- name: AgentCreate :one
-INSERT INTO agents (id, team_id, owner_user_id, name, harness, model, description, created_at, updated_at)
-VALUES (@id, @team_id, @owner_user_id, @name, @harness, @model, @description, @now::timestamptz, @now::timestamptz)
+INSERT INTO agents (id, team_id, owner_user_id, name, harness, model, description, kind, supervisor_id, created_at, updated_at)
+VALUES (@id, @team_id, @owner_user_id, @name, @harness, @model, @description, @kind::text, sqlc.narg(supervisor_id)::uuid,
+        @now::timestamptz, @now::timestamptz)
 RETURNING *;
 
 -- An agent with everything api.Agent needs (assigned_* describe the current
--- assignment; NULL when there is none).
+-- assignment; NULL when there is none; fleet_* are for supervisors).
 -- name: AgentGetDetail :one
 SELECT sqlc.embed(agents),
        u.display_name AS owner_display_name,
@@ -19,13 +22,21 @@ SELECT sqlc.embed(agents),
        ac.name AS assigned_challenge_name,
        ac.competition_id AS assigned_competition_id,
        aco.name AS assigned_competition_name,
-       abu.display_name AS assigned_by_display_name
+       abu.display_name AS assigned_by_display_name,
+       (SELECT count(*) FROM agents w
+         WHERE w.supervisor_id = agents.id AND w.archived_at IS NULL) AS fleet_worker_count,
+       lr.created_at AS fleet_last_report_at
 FROM agents
 JOIN users u ON u.id = agents.owner_user_id
 JOIN teams t ON t.id = agents.team_id
 LEFT JOIN challenges ac ON ac.id = agents.assigned_challenge_id
 LEFT JOIN competitions aco ON aco.id = ac.competition_id
 LEFT JOIN users abu ON abu.id = agents.assigned_by_user_id
+-- lr: a supervisor's latest report.
+LEFT JOIN supervisor_messages lr ON lr.id = (
+    SELECT m.id FROM supervisor_messages m
+    WHERE m.supervisor_id = agents.id AND m.sender_user_id IS NULL
+    ORDER BY m.seq DESC LIMIT 1)
 WHERE agents.id = @id;
 
 -- name: AgentList :many
@@ -39,14 +50,23 @@ SELECT sqlc.embed(agents),
        ac.name AS assigned_challenge_name,
        ac.competition_id AS assigned_competition_id,
        aco.name AS assigned_competition_name,
-       abu.display_name AS assigned_by_display_name
+       abu.display_name AS assigned_by_display_name,
+       (SELECT count(*) FROM agents w
+         WHERE w.supervisor_id = agents.id AND w.archived_at IS NULL) AS fleet_worker_count,
+       lr.created_at AS fleet_last_report_at
 FROM agents
 JOIN users u ON u.id = agents.owner_user_id
 LEFT JOIN challenges ac ON ac.id = agents.assigned_challenge_id
 LEFT JOIN competitions aco ON aco.id = ac.competition_id
 LEFT JOIN users abu ON abu.id = agents.assigned_by_user_id
+-- lr: a supervisor's latest report.
+LEFT JOIN supervisor_messages lr ON lr.id = (
+    SELECT m.id FROM supervisor_messages m
+    WHERE m.supervisor_id = agents.id AND m.sender_user_id IS NULL
+    ORDER BY m.seq DESC LIMIT 1)
 WHERE agents.team_id = @team_id
   AND (sqlc.narg(owner_user_id)::uuid IS NULL OR agents.owner_user_id = sqlc.narg(owner_user_id)::uuid)
+  AND (sqlc.narg(supervisor_id)::uuid IS NULL OR agents.supervisor_id = sqlc.narg(supervisor_id)::uuid)
   AND (@include_archived::boolean OR agents.archived_at IS NULL)
 ORDER BY lower(agents.name), agents.created_at, agents.id;
 

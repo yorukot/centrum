@@ -109,6 +109,27 @@ func (e *Env) CreateAgent(teamID uuid.UUID, owner User, name string) Agent {
 	return a
 }
 
+// CreateSupervisor inserts a supervisor (kind supervisor) owned by owner in
+// teamID.
+func (e *Env) CreateSupervisor(teamID uuid.UUID, owner User, name string) Agent {
+	e.T.Helper()
+	a := Agent{ID: newID(), TeamID: teamID, OwnerID: owner.ID, Name: name}
+	e.exec(`INSERT INTO agents (id, team_id, owner_user_id, name, kind) VALUES ($1, $2, $3, $4, 'supervisor')`,
+		a.ID, a.TeamID, a.OwnerID, a.Name)
+	return a
+}
+
+// AddWorker inserts a worker of the supervisor (owned by its owner),
+// assigned to challengeID when it is not nil (no activity is recorded).
+func (e *Env) AddWorker(sup Agent, name string, challengeID *uuid.UUID) Agent {
+	e.T.Helper()
+	a := Agent{ID: newID(), TeamID: sup.TeamID, OwnerID: sup.OwnerID, Name: name}
+	e.exec(`INSERT INTO agents (id, team_id, owner_user_id, name, supervisor_id, assigned_challenge_id, assigned_at)
+		VALUES ($1, $2, $3, $4, $5, $6::uuid, CASE WHEN $6::uuid IS NULL THEN NULL ELSE now() END)`,
+		a.ID, a.TeamID, a.OwnerID, a.Name, sup.ID, challengeID)
+	return a
+}
+
 // CreateAgentToken inserts a token for the agent and returns the plaintext.
 func (e *Env) CreateAgentToken(agentID uuid.UUID) string {
 	e.T.Helper()

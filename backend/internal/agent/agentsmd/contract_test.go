@@ -10,31 +10,42 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestDocumentedEndpointsMatchContract keeps the manual honest: every
-// "METHOD /path" and every curl call against $CENTRUM_URL in the rendered
-// AGENTS.md must be an operation in openapi.yaml that an agent token may call
-// (or a public one), and every agent-accessible operation must be documented.
+// TestDocumentedEndpointsMatchContract keeps the manuals honest: every
+// "METHOD /path" and every curl call against $CENTRUM_URL in a rendered
+// manual must be an operation in openapi.yaml that its kind of agent may call
+// (or a public one), and every such operation must be documented. Workers'
+// operations are those with x-centrum-agent-kind worker (the default) or any;
+// supervisors' those with supervisor or any.
 func TestDocumentedEndpointsMatchContract(t *testing.T) {
-	ops := loadAgentOps(t)
 	d := testData()
 	d.Assignment = &Assignment{ChallengeID: "0193a5b2-0000-7000-8000-000000000001", ChallengeName: "baby-sqli", CompetitionName: "ACME CTF"}
 	// With Setup: its curl uses the literal base URL (public GET /cli/centrum), not $CENTRUM_URL.
 	d.Setup = NewSetup(testEnv(d))
-	out, err := Render(d)
+	worker, err := Render(d)
 	if err != nil {
 		t.Fatal(err)
 	}
+	supervisor, err := RenderSupervisor(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDocumented(t, "AGENTS.md", worker, loadAgentOps(t, "worker"))
+	checkDocumented(t, "SUPERVISOR.md", supervisor, loadAgentOps(t, "supervisor"))
+}
+
+func checkDocumented(t *testing.T, name, doc string, ops map[string]string) {
+	t.Helper()
 	documented := map[string]bool{}
-	for _, ref := range documentedCalls(out) {
+	for _, ref := range documentedCalls(doc) {
 		key := ref.method + " " + normalizePath(ref.path)
 		if _, ok := ops[key]; !ok {
-			t.Errorf("AGENTS.md documents %s %s (%q), which is not an agent-accessible operation in openapi.yaml", ref.method, ref.path, key)
+			t.Errorf("%s documents %s %s (%q), which is not an operation in openapi.yaml for its agents", name, ref.method, ref.path, key)
 		}
 		documented[key] = true
 	}
 	for key, opID := range ops {
 		if !documented[key] && opID != "public" {
-			t.Errorf("agent-accessible operation %s (%s) is not documented in AGENTS.md", opID, key)
+			t.Errorf("operation %s (%s) is not documented in %s", opID, key, name)
 		}
 	}
 }
@@ -87,8 +98,9 @@ func normalizePath(p string) string {
 }
 
 // loadAgentOps maps "METHOD /normalized/path" to the operation ID of every
-// operation an agent token may call; public operations map to "public".
-func loadAgentOps(t *testing.T) map[string]string {
+// operation a token of the given kind (worker or supervisor) may call, by
+// x-centrum-agent-kind; public operations map to "public".
+func loadAgentOps(t *testing.T, kind string) map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "openapi.yaml"))
 	if err != nil {
@@ -111,6 +123,7 @@ func loadAgentOps(t *testing.T) map[string]string {
 			var op struct {
 				OperationID string                 `yaml:"operationId"`
 				Security    *[]map[string][]string `yaml:"security"`
+				Kind        string                 `yaml:"x-centrum-agent-kind"`
 			}
 			if err := node.Decode(&op); err != nil {
 				t.Fatalf("%s %s: %v", method, path, err)
@@ -121,6 +134,12 @@ func loadAgentOps(t *testing.T) map[string]string {
 			key := strings.ToUpper(method) + " " + paramRe.ReplaceAllString(path, "{}")
 			if len(*op.Security) == 0 {
 				ops[key] = "public"
+			}
+			if op.Kind == "" {
+				op.Kind = "worker"
+			}
+			if op.Kind != kind && op.Kind != "any" {
+				continue
 			}
 			for _, req := range *op.Security {
 				if _, ok := req["agentToken"]; ok {

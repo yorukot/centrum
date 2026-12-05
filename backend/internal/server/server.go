@@ -29,6 +29,7 @@ import (
 	"github.com/yorukot/centrum/backend/internal/participation"
 	"github.com/yorukot/centrum/backend/internal/prompt"
 	"github.com/yorukot/centrum/backend/internal/realtime"
+	"github.com/yorukot/centrum/backend/internal/supervisor"
 	"github.com/yorukot/centrum/backend/internal/team"
 )
 
@@ -69,8 +70,10 @@ func NewHandler(d *app.Deps) http.Handler {
 		agent.Register(rt, d)
 		participation.Register(rt, d)
 		message.Register(rt, d)
-		// Agent layer (/me/..., agents only) on top of the collaboration domain.
+		// Agent layer (/me/..., agents only) on top of the collaboration domain,
+		// and supervisors (/supervisors/... for humans, /me/fleet/... in agentapi).
 		agentapi.Register(rt, d)
+		supervisor.Register(rt, d)
 
 		// Team prompt library.
 		prompt.Register(rt, d)

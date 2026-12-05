@@ -12,7 +12,7 @@ import (
 )
 
 const authzGetAgent = `-- name: AuthzGetAgent :one
-SELECT id, team_id, owner_user_id, name, harness, model, description, last_seen_at, created_at, updated_at, archived_at, assigned_challenge_id, assigned_at, assigned_by_user_id, checkin_challenge_id, checkin_at, checkin_state FROM agents WHERE id = $1
+SELECT id, team_id, owner_user_id, name, harness, model, description, last_seen_at, created_at, updated_at, archived_at, assigned_challenge_id, assigned_at, assigned_by_user_id, checkin_challenge_id, checkin_at, checkin_state, kind, supervisor_id, health_state, health_note, health_at, fleet_cursor FROM agents WHERE id = $1
 `
 
 func (q *Queries) AuthzGetAgent(ctx context.Context, id uuid.UUID) (Agent, error) {
@@ -36,6 +36,12 @@ func (q *Queries) AuthzGetAgent(ctx context.Context, id uuid.UUID) (Agent, error
 		&i.CheckinChallengeID,
 		&i.CheckinAt,
 		&i.CheckinState,
+		&i.Kind,
+		&i.SupervisorID,
+		&i.HealthState,
+		&i.HealthNote,
+		&i.HealthAt,
+		&i.FleetCursor,
 	)
 	return i, err
 }
