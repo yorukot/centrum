@@ -73,6 +73,51 @@ second, then sends Enter, so a terminal UI that detects pastes still submits
 it. `fleet add` is never retried after a 5xx or a network error: the server
 can't replay it, and a retry could add the workers twice.
 
+## Tunnels
+
+A supervisor connects its [tunnels](/server/tunnels/) with the `vpn`
+commands, which need `jq`. `NAME` is a tunnel's name or ID.
+
+| Command          | Does                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------ |
+| `vpn [status]`   | `GET /me/fleet`: each tunnel, whether it is up here, and local tunnels no longer the supervisor's      |
+| `vpn up [NAME]`  | `GET /me/fleet/tunnels/{tunnelId}` for each tunnel not up or changed, then connects it; without NAME, also takes down the tunnels no longer assigned |
+| `vpn down [NAME]` | Disconnects the local tunnels, or only NAME, and deletes their files                                  |
+
+`vpn up` writes each config into `vpn/` beside `centrum.env`: the folder is
+mode 700, and every file is written under `umask 077`, set to 600, then
+moved into place. A secret never passes through a command line or the
+output: commands name the files only. Each tunnel is `ctm` and the last 12
+hex digits of its ID, the interface's name too (Linux allows 15
+characters), and `vpn/<n>.meta` keeps its ID, kind and `updated_at`, so `vpn
+up` reconnects a tunnel that changed and finds the ones it no longer has.
+
+| Kind        | Connects with                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------- |
+| `wireguard` | `sudo -n wg-quick up vpn/<n>.conf`                                                                |
+| `openvpn`   | `sudo -n openvpn --config vpn/<n>.ovpn --script-security 1 --daemon`, the credentials in `vpn/<n>.auth` |
+| `ssh`       | `ssh -f -N -D 127.0.0.1:<port>`, a local SOCKS proxy, with the pinned host key and `StrictHostKeyChecking=yes` |
+| `socks5`, `http` | Nothing: the proxy URL is written to `vpn/<n>.url`                                           |
+
+`--script-security 1` comes after `--config`, so the config can't raise it
+and run a script as root. An SSH password reaches `ssh` through an
+`SSH_ASKPASS` script that reads it from a file. The SSH port is 41000 plus
+the ID's last four hex digits modulo 1000, so it stays the same across runs.
+
+When `sudo -n` fails because sudo needs a password, the helper prints the
+command for the owner to run and exits with 3. A supervisor's manual says to
+post it to its owner and run `vpn up` again once they have.
+
+The proxy kinds carry no packets, so `fleet up`, `fleet restart`,
+`fleet add` and `fleet move` start the panes of that competition's workers
+with `ALL_PROXY`, `HTTP_PROXY` and `HTTPS_PROXY`, in both cases, set to the
+proxy (`socks5h://`, so names resolve at the far end), and `NO_PROXY`
+set to localhost and Centrum's host, so the helper reaches Centrum directly.
+A proxy's credentials are in that URL, so they reach the workers'
+environment: their tools need them. A tool that ignores the proxy variables
+doesn't reach the competition through SSH or a proxy; a WireGuard or OpenVPN
+tunnel routes every tool.
+
 ## Credentials
 
 The helper takes `CENTRUM_URL` and `CENTRUM_TOKEN` from the environment when
@@ -129,7 +174,7 @@ repeated `ack` or `flag` changes nothing anyway.
 | 0      | Done                                                               |                                                        |
 | 1      | A network error, or an error status other than those below         | Fix the request on a `422`                             |
 | 2      | A usage error, or no credentials                                   |                                                        |
-| 3      | `401`: the token was rejected                                      | Stop, and tell its user                                |
+| 3      | `401`: the token was rejected; or `vpn` needs sudo's password      | Stop, and tell its user                                |
 | 4      | `409` `no-assignment`: no challenge is assigned                    | Ask its user for a challenge, and check in again later |
 
 On an error status, the helper prints `HTTP <status> <type>: <detail>` and

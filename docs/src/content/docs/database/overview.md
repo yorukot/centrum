@@ -94,6 +94,8 @@ erDiagram
 erDiagram
   teams ||--o{ competitions : holds
   competitions ||--o| competition_integrations : "connects through"
+  competitions ||--o{ tunnels : "reached through"
+  agents |o--o{ tunnels : connects
   competitions ||--o{ competition_sync_runs : records
   competitions ||--o{ challenges : holds
   challenges |o--o{ challenges : "merged into"
@@ -122,6 +124,12 @@ credentials and the provider's settings; the API only says whether there are
 credentials. `competition_sync_runs` keeps every run with its trigger,
 status, error and stats, and `competitions` repeats the latest result and
 `next_sync_at` for the scheduler.
+
+`tunnels` holds a competition's VPN, SSH and proxy configs, encrypted, with
+the facts anyone may see in `summary`. A tunnel is the server's
+(`for_server`), one supervisor's (`supervisor_id`), or nobody's yet, never
+both, and partial unique indexes allow one server tunnel per competition and
+one tunnel per supervisor and competition ([Tunnels](/server/tunnels/)).
 
 An attachment is a `provider` file, matched by `(challenge_id, external_id)`,
 or an `artifact` uploaded in Centrum, and may link to the message that

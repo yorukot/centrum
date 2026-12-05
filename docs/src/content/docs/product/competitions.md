@@ -42,6 +42,18 @@ and sign-in, so they never reach another host.
 A CTFd on a private network needs `CENTRUM_PROVIDER_ALLOW_PRIVATE` or
 `CENTRUM_PROVIDER_ALLOWED_NETWORKS` ([Configuration](/server/configuration/)).
 
+## Tunnels
+
+A CTF behind a VPN, an SSH jump host or a proxy gets tunnels: WireGuard,
+OpenVPN, SSH, SOCKS5 or HTTP configs stored with the competition. Owners and
+admins add, change and remove them, and download a config to connect a
+machine by hand; everyone in the workspace sees their names, kinds, endpoints
+and notes, never their secrets. A tunnel is for the server, to reach a CTFd
+that answers only inside the VPN, or for one supervisor, which connects it on
+its machine before it launches its workers. A competition can be created with
+a server tunnel: the server checks the connection through it before it
+imports anything. [Tunnels](/server/tunnels/) has the rules.
+
 ## Sync
 
 Sync brings in challenges, points, descriptions, files, connection info and

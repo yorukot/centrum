@@ -35,7 +35,9 @@ nothing: a person starts each agent, or runs a
 [supervisor](/agents/supervisor/), an agent that launches and watches the
 others on that person's machine. Centrum never claims to know whether an
 agent is running: it shows what participants report, a supervisor's reports
-included, and when it last heard from them.
+included, and when it last heard from them. The one thing the server holds
+open is a network tunnel to a CTFd behind a VPN, in its own process
+([Tunnels](/server/tunnels/)).
 
 ## The server
 
@@ -86,6 +88,14 @@ transaction, on a schedule or on demand, and every provider connection passes
 an address check so a provider URL can't reach the inside of the network:
 [Competition sync](/server/sync/). Provider files are downloaded through the
 server, so agents never need the CTF's credentials.
+
+A CTF behind a VPN, an SSH jump host or a proxy gets
+[tunnels](/server/tunnels/). The server reaches its CTFd through one in
+userspace, with wireguard-go and our own OpenVPN client on gVisor's TCP/IP
+stack, `x/crypto/ssh` and `x/net/proxy`, so it needs no root and changes no
+host route. A supervisor
+connects the others on its owner's machine, with the system's `wg-quick`,
+`openvpn` and `ssh`, so its workers' tools reach the challenges' hosts.
 
 ## Agents are participants
 

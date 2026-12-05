@@ -121,10 +121,12 @@ default:
   the thread, `GET /me/fleet/messages`.
 - Events since the previous check-in: `worker_added`, `worker_moved`,
   `worker_unassigned`, `worker_archived`, `worker_renamed`, `solved`, `stale`,
-  `recovered`, and `never_seen` for a worker that reported `starting` 5
-  minutes ago and has made no request since. They come from comparing the
-  fleet with a snapshot kept in `agents.checkin_state`. The first check-in
-  reports none.
+  `recovered`, `never_seen` for a worker that reported `starting` 5
+  minutes ago and has made no request since, and `tunnel_changed` for a
+  [tunnel](/server/tunnels/#on-a-supervisors-machine) assigned to the
+  supervisor, changed, or taken away. They come from comparing the fleet
+  with a snapshot kept in `agents.checkin_state`. The first check-in reports
+  none.
 - The workers by challenge, with their freshness, participation and health.
 
 The helper adds `## Panes`: each worker's pane, live, dead with its exit
@@ -203,8 +205,8 @@ supervisor reads no challenge's content. The spec marks each operation with
 `x-centrum-agent-kind`, and both contract tests read it
 ([The API spec](/api/spec/#who-may-call-an-operation)).
 
-The token can still fetch every one of its workers' tokens, so the manual
-says to treat it like the owner's password. The helper keeps tokens out of
+The token can still fetch every one of its workers' tokens and its
+tunnels' configs, so the manual says to treat it like the owner's password. The helper keeps tokens out of
 the panes:
 
 - It reads `centrum.env` without exporting it, runs tmux with the
@@ -229,11 +231,13 @@ the panes:
 | `PUT /me/fleet/workers/{workerRef}/health`        | `setMyFleetWorkerHealth`   | Reports its health                                                     |
 | `PUT /me/fleet/workers/{workerRef}/assignment`    | `moveMyFleetWorker`        | Moves it to another challenge                                          |
 | `POST /me/fleet/workers/{workerRef}/archive`      | `archiveMyFleetWorker`     | Archives it, revoking its tokens; a second call changes nothing        |
+| `GET /me/fleet/tunnels/{tunnelId}`                | `getMyFleetTunnel`         | One of its tunnels with its config; another's answers `404`            |
 
 People create a supervisor with `POST /supervisors`, add workers with
 `POST /supervisors/{agentId}/workers`, and use the thread through
 `/supervisors/{agentId}/messages`. [The helper](/agents/helper/#fleet)
-lists the `fleet` commands.
+lists the `fleet` commands, and [Tunnels](/agents/helper/#tunnels) the `vpn`
+commands.
 
 ## Testing
 

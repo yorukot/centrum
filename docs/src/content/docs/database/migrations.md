@@ -7,6 +7,7 @@ code:
   - backend/internal/db/db.go
   - backend/internal/db/migrate_flags_test.go
   - backend/internal/db/migrate_progress_test.go
+  - backend/internal/db/migrate_tunnels_test.go
   - mise.toml
 ---
 
@@ -53,7 +54,7 @@ never pick the same number: competitions `00100` to `00199`, collaboration
 
 Every migration has a Down section. The rollback tests in
 `backend/internal/db/` take the migrations that move data down and up again
-against a real database: `00400` and `00401`, and `00500` to `00505`.
+against a real database: `00400` and `00401`, and `00500` to `00506`.
 
 A Down can't always restore what its Up changed:
 
@@ -67,6 +68,7 @@ A Down can't always restore what its Up changed:
 - `00505` deletes the threads between people and their supervisors, and
   turns supervisors and their workers into plain agents. A former supervisor
   is an unassigned agent whose token stays valid.
+- `00506` deletes the tunnels, their configs included.
 
 ## The migrations
 
@@ -85,3 +87,4 @@ A Down can't always restore what its Up changed:
 | `00503_user_default_prompt`       | Made the default prompt per person in `user_default_prompts`, copying the team default to every member, and dropped the team-wide one  |
 | `00504_attachment_idempotency`    | Added `attachments.idempotency_key`, unique per uploading agent, for repeated `POST /me/files`                                         |
 | `00505_supervisors`               | Added supervisors: `agents.kind`, `supervisor_id`, the reported health and the thread's cursor, and `supervisor_messages` ([Supervisors](/agents/supervisor/)) |
+| `00506_tunnels`                   | Added `tunnels`, a competition's VPN, SSH and proxy configs ([Tunnels](/server/tunnels/))                                              |

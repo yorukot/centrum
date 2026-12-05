@@ -116,6 +116,12 @@ inside it. A refused connection isn't retried, and the error says "the
 provider address is not public". Provider clients ignore `HTTPS_PROXY`,
 since through a proxy the check would see only the proxy.
 
+A competition with a server [tunnel](/server/tunnels/) dials through it
+(`provider.Config.Dial`). The guard still checks the tunnel's endpoint and
+every address dialled outside the tunnel; addresses inside it skip the
+guard, since they are the organizer's network
+([The guard](/server/tunnels/#the-guard)).
+
 `CENTRUM_PROVIDER_ALLOW_PRIVATE=true` turns the check off, and
 `CENTRUM_PROVIDER_ALLOWED_NETWORKS` lets chosen networks through
 ([Configuration](/server/configuration/#providers-and-limits)).
@@ -223,10 +229,13 @@ locked challenges and the detail errors.
 
 ## The adapter cache
 
-`integration.Open` builds an adapter and caches it by competition and the
-integration's `updated_at`, up to 256 of them, so the sync engine and file
-downloads share one session with the provider. Changing the integration
-starts a new adapter.
+`integration.Open` builds an adapter and caches it by competition, the
+integration's `updated_at`, and the server tunnel's ID and `updated_at`, up
+to 256 of them, so the sync engine and file downloads share one session with
+the provider and one connection through the tunnel. Changing the integration
+or the tunnel starts a new adapter; an entry dropped closes its tunnel
+([Lifecycle](/server/tunnels/#lifecycle)). Archiving a competition drops its
+entry.
 
 Provider files are downloaded through the server and cached under
 `CENTRUM_DATA_DIR/provider-cache/`, so agents never need the CTF's
