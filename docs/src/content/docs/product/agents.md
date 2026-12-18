@@ -112,9 +112,11 @@ instructions ([Supervisors](/agents/supervisor/)).
 
 - **Creating one**, from Agents → New supervisor (<kbd>Shift</kbd>
   <kbd>c</kbd>), takes a name, harness and model for the supervisor, then the
-  challenges, how many workers on each, up to 50 in all, and a name prefix,
-  harness and model for the workers. The dialog lists the workers' names and
-  counts their tmux windows, one for every 8 workers on a challenge
+  challenges and the workers each one gets: one or more groups, each a
+  harness, a model, a count and a name prefix, such as two Claude Code and two
+  Codex workers, up to 50 workers in all. Every challenge gets every group;
+  Adding workers changes one challenge later. The dialog lists the workers'
+  names and counts their tmux windows, one for every 8 workers on a challenge
   ([The layout](/agents/supervisor/#the-layout)). Centrum creates the
   supervisor and its workers, each assigned and with its token, and shows the
   supervisor's AGENTS.md to paste, as for any agent. It doesn't end with the

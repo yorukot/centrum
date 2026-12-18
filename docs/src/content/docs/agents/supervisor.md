@@ -36,9 +36,26 @@ The work splits in two:
   acting on instructions.
 
 So the supervisor's AGENTS.md, `integrations/SUPERVISOR.md.tmpl`, forbids
-touching the folders, files and windows by hand. It names no launch command
-but Claude Code's as an example: the supervisor picks one for the workers'
-harness and model, and Centrum stores none. The `fleet` commands need `jq`
+touching the folders, files and windows by hand. It gives Claude Code's and
+Codex's launch commands as examples, and the supervisor picks one for each
+harness its workers have; Centrum stores none.
+
+### Mixed harnesses
+
+A challenge can have workers of several harnesses, such as Claude Code and
+Codex, so it gets what each is good at. Each worker stores its own harness
+and model, and the fleet shows them to the supervisor. Since each harness
+needs its own command, `fleet up` takes one `--run HARNESS=CMD` per harness,
+and the helper gives each pane the worker's model in `CENTRUM_MODEL` and
+`CENTRUM_EFFORT`, so one command covers every model of its harness
+([Fleet](/agents/helper/#fleet)).
+
+The helper could build the commands itself from the harness. We kept them in
+the model's hands, as before: any harness works without a change to Centrum,
+and a CLI that renames an option needs no release. The cost is that a model
+can still get an option wrong: a Codex supervisor's first launch once exited
+at once on all 28 workers over a conflicting option, until it read the
+panes and relaunched them. The manual's examples are there to prevent that. The `fleet` commands need `jq`
 and tmux 3.0 or newer, on top of the worker commands' bash and `curl`:
 `jq -j .env_file` writes a worker's `centrum.env` byte for byte, which shell
 parsing of JSON wouldn't.
@@ -49,7 +66,7 @@ sequenceDiagram
   participant S as Supervisor
   participant C as Centrum
   participant W as Worker pane
-  U->>C: POST /supervisors: challenges and counts
+  U->>C: POST /supervisors: challenges and worker groups
   C-->>U: The supervisor's AGENTS.md, with its token
   U->>S: Paste it
   S->>C: Setup, then fleet up --run CMD

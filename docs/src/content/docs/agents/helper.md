@@ -45,23 +45,35 @@ or ID, and `CHALLENGE` a challenge's folder, name or ID.
 
 | Command                                       | Does                                                                                         |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `fleet [status]`                              | `GET /me/fleet`, with each worker's pane and window                                          |
+| `fleet [status]`                              | `GET /me/fleet`, with each worker's harness, model, pane and window                          |
 | `fleet checkin`                               | `POST /me/fleet/checkin`, then the panes                                                      |
 | `fleet challenges [--all]`                    | `GET /me/fleet/challenges`                                                                   |
 | `fleet thread [--after N]`                    | `GET /me/fleet/messages`                                                                     |
-| `fleet up --run CMD [NAME\|CHALLENGE...]`     | Writes each worker's files and launches every worker without a live pane, or only those named |
+| `fleet up --run [HARNESS=]CMD... [NAME\|CHALLENGE...]` | Writes each worker's files and launches every worker without a live pane, or only those named |
 | `fleet peek NAME [-n 40]`                     | The pane's last lines                                                                        |
 | `fleet send NAME TEXT`                        | Types TEXT into the pane, then Enter                                                         |
-| `fleet restart NAME [--run CMD]`              | Relaunches in the worker's current folder, by default with the pane's last CMD               |
+| `fleet restart NAME [--run [HARNESS=]CMD...]` | Relaunches in the worker's current folder, by default with the pane's last CMD               |
 | `fleet stop NAME\|CHALLENGE`                  | Closes the worker's pane, or all the challenge's windows, and reports `stopped`              |
 | `fleet health NAME STATE [-m NOTE]`           | `PUT /me/fleet/workers/{workerRef}/health`                                                   |
 | `fleet report [FILE\|-] [-m TEXT]`            | `POST /me/fleet/messages`                                                                    |
-| `fleet add CHALLENGE [-n N] [--run CMD]`      | `POST /me/fleet/workers`; with `--run`, also launches them                                   |
-| `fleet move NAME CHALLENGE [--run CMD]`       | `PUT /me/fleet/workers/{workerRef}/assignment`, then relaunches in the new folder            |
+| `fleet add CHALLENGE [-n N] [--run [HARNESS=]CMD...]` | `POST /me/fleet/workers`; with `--run`, also launches them                                   |
+| `fleet move NAME CHALLENGE [--run [HARNESS=]CMD...]` | `PUT /me/fleet/workers/{workerRef}/assignment`, then relaunches in the new folder            |
 | `fleet archive NAME`                          | `POST /me/fleet/workers/{workerRef}/archive`, then closes the pane and keeps the folder       |
 
 CMD runs in the worker's folder with `CENTRUM_KICKOFF` set to "Read AGENTS.md
-in this folder and follow it." Launching reports `starting`. Inside tmux the
+in this folder and follow it.", and with the worker's model split in two:
+`CENTRUM_MODEL` holds its ID and `CENTRUM_EFFORT` the level in parentheses, so
+`gpt-5.6-sol (xhigh)` gives `gpt-5.6-sol` and `xhigh`. A `--run HARNESS=CMD`
+is for the workers of that harness, and a plain `--run CMD` for the others,
+so one `fleet up` launches Claude Code and Codex workers each with its own
+command; a worker with no command is skipped. Launching reports `starting`.
+
+The helper runs CMD with bash, as `bash -c CMD`, instead of handing tmux one
+string, which tmux runs with the user's shell. Commands need
+`${CENTRUM_EFFORT:+--effort "$CENTRUM_EFFORT"}` to leave the option out when
+a worker's model has no level, and zsh, macOS's default shell, keeps that as
+one word, `--effort xhigh`, where bash splits it in two. tmux runs a command
+given as several arguments directly, without a shell, since 3.0. Inside tmux the
 windows open in the current session; outside, in a detached session named
 `centrum-<folder>`, and `fleet up` prints how to attach to it.
 `CENTRUM_TMUX_SOCKET` picks a tmux socket (`tmux -L`), for tests. Where a
