@@ -13,15 +13,20 @@ export type CreateSupervisorRequest = Schema<'CreateSupervisorRequest'>;
 export type SupervisorCreated = Schema<'SupervisorCreated'>;
 export type AddWorkersRequest = Schema<'AddWorkersRequest'>;
 
-/** Most workers one challenge gets from one request (create, add workers). */
+/** The `count` maximum of `SupervisorWorkerGroup` and `AddWorkersRequest`. */
 export const MAX_WORKERS_PER_CHALLENGE = 50;
 /** Panes in one tmux window: beyond this the helper opens another window for the challenge. */
 export const PANES_PER_WINDOW = 8;
-/** `CreateSupervisorRequest.challenges` maxItems. */
+/** `CreateSupervisorRequest.challenge_ids` maxItems. */
 export const MAX_FLEET_CHALLENGES = 32;
+/** `CreateSupervisorRequest.workers` maxItems: one group per harness and model. */
+export const MAX_WORKER_GROUPS = 10;
 /** Most active workers one supervisor may have (`domain.MaxWorkersPerSupervisor`). */
 export const MAX_FLEET_WORKERS = 50;
-/** `worker_name_prefix`: it becomes part of each worker's folder name. */
+/**
+ * `name_prefix` of `SupervisorWorkerGroup` and `AddWorkersRequest`: it becomes part of each
+ * worker's folder name.
+ */
 export const WORKER_PREFIX_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const MAX_WORKER_PREFIX = 80;
 

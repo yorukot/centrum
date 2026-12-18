@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
-	import { AppWindow, Bot, Network, X } from '@lucide/svelte';
+	import { tick, untrack } from 'svelte';
+	import { AppWindow, Bot, Network, Plus, X } from '@lucide/svelte';
 	import { ApiError, api, unwrap } from '$lib/api';
 	import PointsLabel from '$lib/components/domain/PointsLabel.svelte';
 	import Avatar from '$lib/components/ui/Avatar.svelte';
@@ -18,20 +18,22 @@
 	import {
 		MAX_FLEET_CHALLENGES,
 		MAX_FLEET_WORKERS,
+		MAX_WORKER_GROUPS,
 		MAX_WORKER_PREFIX,
 		MAX_WORKERS_PER_CHALLENGE,
 		PANES_PER_WINDOW,
 		WORKER_PREFIX_PATTERN,
 		createSupervisor,
 		fleetSummary,
-		windowsFor,
 		type SupervisorCreated
 	} from './supervisors';
 
 	/**
-	 * Create a supervisor and its workers in one request: N workers for each picked challenge,
-	 * each with a stored token. The result shows only the supervisor's AGENTS.md: the
-	 * supervisor fetches its workers' files itself, so their tokens are never shown here.
+	 * Create a supervisor and its workers in one request: every picked challenge gets the same
+	 * worker groups (a harness, a model and a count each, such as 2 Claude Code and 2 Codex
+	 * workers), each worker with a stored token. The result shows only the supervisor's
+	 * AGENTS.md: the supervisor fetches its workers' files itself, so their tokens are never
+	 * shown here.
 	 */
 	interface Props {
 		open?: boolean;
@@ -41,6 +43,31 @@
 
 	let { open = $bindable(false), onCreated }: Props = $props();
 
+	/** A worker group: `prefix` is null until it is edited, so it follows the harness. */
+	interface Group {
+		key: number;
+		harness: string;
+		model: string;
+		count: number;
+		prefix: string | null;
+	}
+
+	let groupKey = 0;
+	function newGroup(): Group {
+		return { key: groupKey++, harness: '', model: '', count: 1, prefix: null };
+	}
+
+	/** The groups' fields in the server's errors, with the column each is shown as. */
+	const GROUP_FIELDS: Record<string, string> = {
+		workers: 'Workers',
+		'workers.harness': 'Harness',
+		'workers.model': 'Model',
+		'workers.count': 'Per challenge',
+		'workers.name_prefix': 'Name prefix'
+	};
+	/** Fields the form shows next to a control; any other error goes in the general line. */
+	const SHOWN = ['name', 'harness', 'model', 'challenge_ids', ...Object.keys(GROUP_FIELDS)];
+
 	const choices = new ChallengeChoices();
 
 	let phase = $state<'form' | 'results'>('form');
@@ -49,13 +76,7 @@
 	let harness = $state('');
 	let model = $state('');
 	let challengeIds = $state<string[]>([]);
-	/** Workers per challenge, applied to all; `overrides` holds the ones changed per row. */
-	let perChallenge = $state(1);
-	let overrides = $state<Record<string, number>>({});
-	let workerHarness = $state('');
-	let workerModel = $state('');
-	let prefixField = $state('');
-	let prefixTouched = $state(false);
+	let groups = $state<Group[]>([newGroup()]);
 	let existing = $state.raw<string[]>([]);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -67,54 +88,92 @@
 		taken.has('supervisor') ? (planNames('supervisor', 1, taken)[0] ?? '') : 'supervisor'
 	);
 	const name = $derived(nameTouched ? nameField : defaultName);
-	const prefix = $derived(prefixTouched ? prefixField : prefixFromHarness(workerHarness));
 
-	const counts = $derived(challengeIds.map((id) => overrides[id] ?? perChallenge));
-	const summary = $derived(fleetSummary(counts));
-	const workerNames = $derived(
-		prefixValid(prefix) ? planNames(prefix, summary.workers, taken) : []
-	);
-	/** Numbers skipped because the name is in use. */
-	const skipped = $derived(
-		workerNames.length ? Number(workerNames.at(-1)?.split('-').pop()) - workerNames.length : 0
-	);
+	/** Every challenge gets every group: this many workers each. */
+	const perChallenge = $derived(groups.reduce((sum, g) => sum + g.count, 0));
+	const summary = $derived(fleetSummary(challengeIds.map(() => perChallenge)));
+	const groupsValid = $derived(groups.every((g) => prefixValid(groupPrefix(g))));
+
+	/**
+	 * The workers' names in the server's order: challenge by challenge, group by group, each
+	 * skipping the names in use and the ones planned before it. None over the limit: the form
+	 * can't be sent then.
+	 */
+	const workerNames = $derived.by(() => {
+		if (!groupsValid || summary.workers > MAX_FLEET_WORKERS) return [];
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient, local to the plan
+		const used = new Set(taken);
+		const names: string[] = [];
+		for (const _id of challengeIds) {
+			for (const group of groups) {
+				for (const workerName of planNames(groupPrefix(group), group.count, used)) {
+					used.add(workerName.toLowerCase());
+					names.push(workerName);
+				}
+			}
+		}
+		return names;
+	});
+	/**
+	 * Numbers skipped because the name is in use. A prefix gets its lowest free numbers, in
+	 * order, so it skipped its highest number minus its names.
+	 */
+	const skipped = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient, local to the count
+		const highest = new Map<string, number>();
+		for (const workerName of workerNames) {
+			const dash = workerName.lastIndexOf('-');
+			highest.set(workerName.slice(0, dash).toLowerCase(), Number(workerName.slice(dash + 1)));
+		}
+		return [...highest.values()].reduce((sum, n) => sum + n, 0) - workerNames.length;
+	});
 
 	const nameInvalid = $derived(name.trim().length < 1 || name.trim().length > 100);
 	const nameError = $derived(
 		fieldErrors.name ?? (name.trim().length > 100 ? 'At most 100 characters.' : undefined)
 	);
-	const prefixError = $derived(
-		fieldErrors.worker_name_prefix ??
-			(prefix && !prefixValid(prefix)
-				? 'Letters, digits, dots, dashes and underscores; starts with a letter or digit.'
-				: undefined)
-	);
 	const challengesError = $derived(
 		challengeIds.length > MAX_FLEET_CHALLENGES
 			? `At most ${MAX_FLEET_CHALLENGES} challenges.`
 			: summary.workers > MAX_FLEET_WORKERS
-				? `A supervisor has at most ${MAX_FLEET_WORKERS} active workers.`
-				: challengeFieldError(fieldErrors)
+				? `A supervisor has at most ${MAX_FLEET_WORKERS} active workers; this makes ${summary.workers}.`
+				: fieldErrors.challenge_ids
+	);
+	/** The server's errors about the groups, under them all: they don't say which group. */
+	const groupsErrors = $derived(
+		Object.entries(fieldErrors)
+			.filter(([field]) => field in GROUP_FIELDS)
+			.map(([field, message]) => `${GROUP_FIELDS[field]}: ${message}`)
 	);
 	// Only what the form checks itself: a server error clears when its field changes.
 	const canSubmit = $derived(
 		!nameInvalid &&
-			prefixValid(prefix) &&
+			groupsValid &&
 			challengeIds.length <= MAX_FLEET_CHALLENGES &&
 			summary.workers <= MAX_FLEET_WORKERS &&
 			!busy
 	);
 
+	function groupPrefix(group: Group): string {
+		return group.prefix ?? prefixFromHarness(group.harness);
+	}
+
 	function prefixValid(value: string): boolean {
 		return value.length <= MAX_WORKER_PREFIX && WORKER_PREFIX_PATTERN.test(value);
 	}
 
-	/** Errors of `challenges` and `challenges[i].…`, as one line. */
-	function challengeFieldError(errors: Record<string, string>): string | undefined {
-		const messages = Object.entries(errors)
-			.filter(([field]) => field.startsWith('challenges'))
-			.map(([, message]) => message);
-		return messages.length ? [...new Set(messages)].join(' ') : undefined;
+	function prefixError(group: Group): string | undefined {
+		const prefix = groupPrefix(group);
+		return prefix && !prefixValid(prefix)
+			? 'Letters, digits, dots, dashes and underscores; starts with a letter or digit.'
+			: undefined;
+	}
+
+	async function addGroup() {
+		const group = newGroup();
+		groups.push(group);
+		await tick();
+		document.getElementById(`worker-harness-${group.key}`)?.focus();
 	}
 
 	/** Edited fields lose the server's error. */
@@ -125,21 +184,11 @@
 		);
 	}
 
-	// A changed pick or count drops the server's errors about the challenges.
+	// A changed group or pick drops the server's errors about the workers and challenges.
 	$effect(() => {
-		void counts;
-		untrack(() => edited(...Object.keys(fieldErrors).filter((f) => f.startsWith('challenges'))));
+		void [$state.snapshot(groups), [...challengeIds]];
+		untrack(() => edited('challenge_ids', ...Object.keys(GROUP_FIELDS)));
 	});
-
-	/** Fields the form shows next to a control; any other error goes in the general line. */
-	const SHOWN = [
-		'name',
-		'harness',
-		'model',
-		'worker_harness',
-		'worker_model',
-		'worker_name_prefix'
-	];
 
 	// A fresh form, and the names in use (archived agents included), whenever it opens.
 	$effect(() => {
@@ -151,12 +200,7 @@
 			harness = '';
 			model = '';
 			challengeIds = [];
-			perChallenge = 1;
-			overrides = {};
-			workerHarness = '';
-			workerModel = '';
-			prefixField = '';
-			prefixTouched = false;
+			groups = [newGroup()];
 			error = null;
 			fieldErrors = {};
 			void loadExisting();
@@ -174,22 +218,17 @@
 		}
 	}
 
-	function setPerChallenge(value: number) {
-		// "Applied to all": a new default replaces the per-challenge changes.
-		perChallenge = value;
-		overrides = {};
-	}
-
 	function challengeName(id: string): string {
 		return choices.find(id)?.name ?? 'Challenge';
 	}
 
-	/** First names, an ellipsis, and the last one. */
-	const namePreview = $derived(
-		workerNames.length <= 4
+	/** The first challenge's names (up to 6), an ellipsis, and the last one. */
+	const namePreview = $derived.by(() => {
+		const head = workerNames.slice(0, Math.min(perChallenge, 6));
+		return workerNames.length <= head.length + 1
 			? workerNames
-			: [...workerNames.slice(0, 2), '…', ...workerNames.slice(-1)]
-	);
+			: [...head, '…', ...workerNames.slice(-1)];
+	});
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -202,10 +241,13 @@
 				name: name.trim(),
 				harness: harness.trim() || null,
 				model: model.trim() || null,
-				worker_harness: workerHarness.trim() || null,
-				worker_model: workerModel.trim() || null,
-				worker_name_prefix: prefix,
-				challenges: challengeIds.map((id, i) => ({ challenge_id: id, count: counts[i] ?? 1 }))
+				challenge_ids: challengeIds,
+				workers: groups.map((g) => ({
+					harness: g.harness.trim() || null,
+					model: g.model.trim() || null,
+					count: g.count,
+					name_prefix: groupPrefix(g)
+				}))
 			});
 			created = result;
 			phase = 'results';
@@ -215,9 +257,7 @@
 				fieldErrors = { name: 'Another agent already uses this name.' };
 			} else if (e instanceof ApiError && e.is('validation')) {
 				fieldErrors = e.fieldErrors;
-				const other = Object.entries(e.fieldErrors).filter(
-					([field]) => !SHOWN.includes(field) && !field.startsWith('challenges')
-				);
+				const other = Object.entries(e.fieldErrors).filter(([field]) => !SHOWN.includes(field));
 				error = other.length ? other.map(([, m]) => m).join(' ') : null;
 				if (!Object.keys(e.fieldErrors).length) error = e.message;
 			} else {
@@ -313,99 +353,114 @@
 				<h3 id="workers-heading" class="flex items-center gap-1.5 text-xs font-medium text-muted">
 					<Bot class="size-3.5 text-faint" />Workers
 				</h3>
-				<div class="grid grid-cols-3 gap-3">
-					<Field label="Harness" for="worker-harness" optional error={fieldErrors.worker_harness}>
-						<Input
-							id="worker-harness"
-							bind:value={workerHarness}
-							placeholder="claude-code"
-							maxlength={100}
-							autocomplete="off"
-							invalid={!!fieldErrors.worker_harness}
-						/>
-					</Field>
-					<Field label="Model" for="worker-model" optional error={fieldErrors.worker_model}>
-						<ModelInput
-							id="worker-model"
-							bind:value={workerModel}
-							invalid={!!fieldErrors.worker_model}
-						/>
-					</Field>
-					<Field label="Name prefix" for="worker-prefix" error={prefixError}>
-						<Input
-							id="worker-prefix"
-							bind:value={
-								() => prefix,
-								(v) => {
-									prefixField = v ?? '';
-									prefixTouched = true;
-									edited('worker_name_prefix');
-								}
-							}
-							placeholder="claude"
-							maxlength={MAX_WORKER_PREFIX}
-							autocomplete="off"
-							spellcheck={false}
-							inputClass="font-mono"
-							invalid={!!prefixError}
-						/>
-					</Field>
-				</div>
-				<HarnessChips bind:value={workerHarness} class="-mt-1.5" />
-
-				<div class="flex items-start gap-3">
-					<Field
-						label="Challenges"
-						class="min-w-0 flex-1"
-						error={challengesError}
-						hint={challengeIds.length
-							? undefined
-							: 'With none, the supervisor starts empty; add workers later.'}
+				<!-- One row per group; the columns line up across rows (subgrid). -->
+				<div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_minmax(0,1fr)_auto] gap-x-3">
+					<div
+						class="col-span-full mb-1.5 grid grid-cols-subgrid text-xs font-medium text-fg"
+						aria-hidden="true"
 					>
-						<ChallengePicker
-							{choices}
-							bind:value={challengeIds}
-							multiple
-							placeholder="Pick challenges"
-							aria-label="Challenges"
-						/>
-					</Field>
-					<Field label="Agents per challenge" for="per-challenge">
-						<CountStepper
-							id="per-challenge"
-							bind:value={() => perChallenge, setPerChallenge}
-							max={MAX_WORKERS_PER_CHALLENGE}
-							label="Agents per challenge, 1 to {MAX_WORKERS_PER_CHALLENGE}, for every challenge"
-							class="h-8 self-start"
-						/>
-					</Field>
+						<span>Harness <span class="font-normal text-faint">(optional)</span></span>
+						<span>Model <span class="font-normal text-faint">(optional)</span></span>
+						<span>Per challenge</span>
+						<span>Name prefix</span>
+					</div>
+					<ul class="col-span-full grid grid-cols-subgrid gap-y-3" aria-label="Worker groups">
+						{#each groups as group, i (group.key)}
+							{@const n = i + 1}
+							{@const groupPrefixError = prefixError(group)}
+							<li class="col-span-full grid grid-cols-subgrid gap-y-1.5">
+								<Input
+									id="worker-harness-{group.key}"
+									bind:value={group.harness}
+									aria-label="Group {n} harness"
+									placeholder="claude-code"
+									maxlength={100}
+									autocomplete="off"
+								/>
+								<div>
+									<label for="worker-model-{group.key}" class="sr-only">Group {n} model</label>
+									<ModelInput id="worker-model-{group.key}" bind:value={group.model} />
+								</div>
+								<CountStepper
+									bind:value={group.count}
+									max={MAX_WORKERS_PER_CHALLENGE}
+									label="Group {n} workers per challenge, 1 to {MAX_WORKERS_PER_CHALLENGE}"
+									class="h-8 justify-self-start"
+								/>
+								<Input
+									bind:value={() => groupPrefix(group), (v) => (group.prefix = v)}
+									aria-label="Group {n} name prefix"
+									placeholder={prefixFromHarness(group.harness)}
+									maxlength={MAX_WORKER_PREFIX}
+									autocomplete="off"
+									spellcheck={false}
+									inputClass="font-mono"
+									invalid={!!groupPrefixError}
+								/>
+								<Button
+									variant="ghost"
+									size="sm"
+									icon={X}
+									tooltip="Remove group {n}"
+									disabled={groups.length === 1}
+									class="self-center"
+									onclick={() => (groups = groups.filter((g) => g.key !== group.key))}
+								/>
+								<HarnessChips bind:value={group.harness} class="col-span-3 self-start" />
+								{#if groupPrefixError}
+									<p class="col-span-2 text-xs text-danger" role="alert">{groupPrefixError}</p>
+								{/if}
+							</li>
+						{/each}
+					</ul>
 				</div>
+				{#if groupsErrors.length}
+					<div role="alert" class="flex flex-col gap-0.5 text-xs text-danger">
+						{#each groupsErrors as message (message)}<p>{message}</p>{/each}
+					</div>
+				{/if}
+				<div class="-mt-1 flex items-center gap-2">
+					<Button
+						variant="ghost"
+						size="xs"
+						icon={Plus}
+						disabled={groups.length >= MAX_WORKER_GROUPS}
+						onclick={addGroup}
+					>
+						Add group
+					</Button>
+					{#if groups.length >= MAX_WORKER_GROUPS}
+						<span class="text-xs text-faint">At most {MAX_WORKER_GROUPS} groups.</span>
+					{/if}
+				</div>
+
+				<Field
+					label="Challenges"
+					error={challengesError}
+					hint={challengeIds.length
+						? undefined
+						: 'With none, the supervisor starts empty; add workers later.'}
+				>
+					<ChallengePicker
+						{choices}
+						bind:value={challengeIds}
+						multiple
+						placeholder="Pick challenges"
+						aria-label="Challenges"
+					/>
+				</Field>
 
 				{#if challengeIds.length}
 					<ul
 						class="-mt-1 flex max-h-56 flex-col overflow-y-auto rounded-md border border-border"
-						aria-label="Workers per challenge"
+						aria-label="Picked challenges"
 					>
 						{#each challengeIds as id (id)}
-							{@const count = overrides[id] ?? perChallenge}
-							{@const windows = windowsFor(count)}
 							<li
 								class="flex h-9 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3 text-sm last:border-b-0"
 							>
 								<span class="min-w-0 flex-1 truncate text-fg">{challengeName(id)}</span>
 								<PointsLabel points={choices.find(id)?.points} class="w-16 justify-end" />
-								<span
-									class="hidden w-20 items-center justify-end gap-1 text-2xs text-faint sm:flex"
-									title="One tmux window holds {PANES_PER_WINDOW} workers"
-								>
-									{#if windows > 1}<AppWindow class="size-3" />{windows} windows{/if}
-								</span>
-								<CountStepper
-									bind:value={() => count, (v) => (overrides[id] = v)}
-									max={MAX_WORKERS_PER_CHALLENGE}
-									size="xs"
-									label="Workers for {challengeName(id)}"
-								/>
 								<Button
 									variant="ghost"
 									size="xs"
@@ -426,6 +481,9 @@
 				{#if summary.workers}
 					<p class="flex items-center gap-1.5 font-medium text-fg">
 						<AppWindow class="size-3.5 text-faint" />{summary.text}
+						{#if challengeIds.length > 1}
+							<span class="font-normal text-muted">· {perChallenge} on each challenge</span>
+						{/if}
 					</p>
 					{#if namePreview.length}
 						<p class="flex flex-wrap items-center gap-1 text-muted">
