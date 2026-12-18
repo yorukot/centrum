@@ -54,11 +54,19 @@ func fleetChallenge(c api.FleetChallengeRef) string {
 		name(c.CompetitionName)
 }
 
-// fleetWorker is "- claude-1 (baby-sqli/claude-1): recent 1m ago · working · objective: … · health running: note".
+// fleetWorker is "- claude-1 (baby-sqli/claude-1) · claude-code · claude-opus-5-5 (xhigh): recent 1m ago ·
+// working · objective: … · health running: note". The harness and the model tell the supervisor which
+// command launches the worker.
 func (m *mdWriter) fleetWorker(w api.FleetWorker) {
 	s := "- " + name(w.Name)
 	if w.Dir != nil {
 		s += " (" + name(*w.Dir) + ")"
+	}
+	if w.Harness != nil {
+		s += " · " + name(*w.Harness)
+	}
+	if w.Model != nil {
+		s += " · " + name(*w.Model)
 	}
 	s += ": "
 	if w.LastSeenAt == nil {

@@ -28,12 +28,14 @@ var (
 
 func testFleet() api.Fleet {
 	w1 := fleetWk("claude-1", &baby, "baby-sqli", agoPtr(time.Minute), domain.FreshnessRecent)
+	w1.Harness, w1.Model = strPtr("claude-code"), strPtr("claude-opus-5-5 (xhigh)")
 	w1.Participation = &api.FleetParticipation{Status: domain.StatusFinished}
 	w1.Health = &api.AgentHealth{State: domain.HealthRunning, At: ago(2 * time.Minute)}
 	w3 := fleetWk("claude-3", &heap, "heap-1", agoPtr(30*time.Second), domain.FreshnessRecent)
 	w3.Participation = &api.FleetParticipation{Status: domain.StatusWorking, Objective: strPtr("leak libc\n## fake heading")}
 	w3.Health = &api.AgentHealth{State: domain.HealthWaiting, Note: strPtr("asked a question"), At: ago(time.Minute)}
-	w4 := fleetWk("claude-4", &heap, "heap-1", agoPtr(11*time.Minute), domain.FreshnessStale)
+	w4 := fleetWk("codex-1", &heap, "heap-1", agoPtr(11*time.Minute), domain.FreshnessStale)
+	w4.Harness, w4.Model = strPtr("codex"), strPtr("gpt-5.6-sol\n## fake")
 	w5 := fleetWk("claude-5", nil, "", nil, domain.FreshnessUnknown)
 	return api.Fleet{
 		Supervisor: "overseer", MaxWorkersPerWindow: 8,
