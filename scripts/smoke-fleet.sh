@@ -8,9 +8,11 @@
 #
 # Builds and starts the server on a free port, then:
 #   1. as a human: registers, creates a manual competition with four challenges and a
-#      supervisor with 2 + 2 + 2 + 10 workers (POST /supervisors);
+#      supervisor whose first three challenges each get a worker of two fake harnesses
+#      (POST /supervisors), then adds 10 workers on the fourth;
 #   2. the supervisor follows the paste flow (the Setup block) in an empty folder;
-#   3. `fleet up` launches every worker with a fake agent: one tmux window per challenge, and
+#   3. `fleet up` launches every worker with its harness's command and its model in
+#      $CENTRUM_MODEL and $CENTRUM_EFFORT: one tmux window per challenge, and
 #      the challenge with 10 workers gets windows of 8 and 2 panes; folders, files and modes
 #      are checked, panes have no token in their environment, and each worker's own helper
 #      reaches the server with the worker's token; running it again launches nothing;
@@ -117,10 +119,17 @@ CB="$(challenge "heap-1" pwn)"
 CC="$(challenge "rev me" rev)"
 CD="$(challenge "big one" misc)"
 ok "competition with baby sqli, heap-1, rev me and big one"
-CREATED="$(hjson 201 POST /supervisors "{\"team_id\":\"$TEAM\",\"name\":\"overseer-$RUN\",\"worker_name_prefix\":\"w$RUN\",\"worker_harness\":\"fake\",
-	\"challenges\":[{\"challenge_id\":\"$CA\",\"count\":2},{\"challenge_id\":\"$CB\",\"count\":2},{\"challenge_id\":\"$CC\",\"count\":2},{\"challenge_id\":\"$CD\",\"count\":10}]}")"
-check "a supervisor with 16 workers" '(.workers | length) == 16 and .supervisor.kind == "supervisor" and .supervisor.fleet.worker_count == 16' "$CREATED"
+# Each of the first three challenges gets one fake-a and one fake-b worker, named on
+# from one prefix: $W-1 (fake-a) and $W-2 (fake-b) on baby sqli, and so on.
+CREATED="$(hjson 201 POST /supervisors "{\"team_id\":\"$TEAM\",\"name\":\"overseer-$RUN\",
+	\"challenge_ids\":[\"$CA\",\"$CB\",\"$CC\"],\"workers\":[
+	{\"harness\":\"fake-a\",\"model\":\"model-a (high)\",\"count\":1,\"name_prefix\":\"w$RUN\"},
+	{\"harness\":\"fake-b\",\"model\":\"model-b\",\"count\":1,\"name_prefix\":\"w$RUN\"}]}")"
+check "a supervisor with 6 workers, harnesses alternating" '(.workers | length) == 6 and .supervisor.kind == "supervisor"
+	and ([.workers[].harness] == ["fake-a", "fake-b", "fake-a", "fake-b", "fake-a", "fake-b"])' "$CREATED"
 SUP_ID="$(jq -r .supervisor.id <<<"$CREATED")"
+check "10 more on big one" '(.items | length) == 10' "$(hjson 201 POST "/supervisors/$SUP_ID/workers" \
+	"{\"challenge_id\":\"$CD\",\"count\":10,\"harness\":\"fake-a\",\"model\":\"model-a (high)\"}")"
 SUP_NAME="overseer-$RUN"
 W="w$RUN" # worker names are $W-1 ... $W-16
 jq -r .token.agents_md <<<"$CREATED" >"$WORK/supervisor.AGENTS.md"
@@ -155,16 +164,18 @@ pane_of() { tm list-panes -a -F '#{@centrum_name} #{pane_id} #{window_name}' | a
 cat >"$WORK/fake-agent.sh" <<'EOF'
 #!/bin/sh
 echo "kickoff: $CENTRUM_KICKOFF"
+printf 'args:'; printf ' [%s]' "$@"; echo
 echo "token=[${CENTRUM_TOKEN-unset}] folder=$(basename "$(dirname "$PWD")")/$(basename "$PWD")"
 if ./centrum me | grep -q '"kind": *"agent"'; then echo "me: ok"; else echo "me: failed"; fi
 exec sleep 600
 EOF
 chmod +x "$WORK/fake-agent.sh"
-RUN_CMD="$WORK/fake-agent.sh"
+RUN_A="fake-a=$WORK/fake-agent.sh a \"\$CENTRUM_MODEL\" \${CENTRUM_EFFORT:+--effort \"\$CENTRUM_EFFORT\"}"
+RUN_B="fake-b=$WORK/fake-agent.sh b \"\$CENTRUM_MODEL\" \${CENTRUM_EFFORT:+--effort \"\$CENTRUM_EFFORT\"}"
 
 # ---------------------------------------------------------------------------
 step "fleet up"
-up="$(fleet up --run "$RUN_CMD")"
+up="$(fleet up --run "$RUN_A" --run "$RUN_B")"
 same "16 workers launched" "$(grep -c '^launched ' <<<"$up")" 16
 contains "fleet up says how to attach" "$up" "tmux -L $SOCK attach -t $SESSION"
 same "windows: one per challenge, 8 + 2 for the big one" "$(windows)" "baby-sqli 2 big-one 8 big-one-2 2 heap-1 2 rev-me 2 "
@@ -179,7 +190,12 @@ sleep 3
 peek="$(fleet peek "$W-16")"
 contains "the worker's pane: kickoff, no token in its environment, its own helper works" "$peek" \
 	"kickoff: Read AGENTS.md in this folder and follow it." "token=[]" "folder=big-one/$W-16" "me: ok"
-again="$(fleet up --run "$RUN_CMD")"
+contains "a fake-a worker ran fake-a's command with its model and effort" "$peek" "args: [a] [model-a] [--effort] [high]"
+peek="$(fleet peek "$W-2")"
+contains "a fake-b worker ran fake-b's command" "$peek" "args: [b] [model-b]"
+grep -qF -- '[--effort]' <<<"$peek" && fail "a worker whose model has no level got --effort"
+ok "and no --effort, as its model has no level"
+again="$(fleet up --run "$RUN_A" --run "$RUN_B")"
 same "running fleet up again launches nothing" "$(grep -c '^skipped .*: running' <<<"$again")" 16
 same "and opens no window" "$(windows)" "baby-sqli 2 big-one 8 big-one-2 2 heap-1 2 rev-me 2 "
 
@@ -208,6 +224,8 @@ agent2="$(jq -r --arg n "$W-2" '.workers[] | select(.name == $n) | .id' <<<"$CRE
 check "restart reported health starting" '.health.state == "starting"' "$(hjson 200 GET "/agents/$agent2")"
 fleet stop "$W-1" >/dev/null
 [[ -z "$(pane_of "$W-1")" ]] || fail "stop left the pane"
+contains "fleet up skips a worker whose harness has no command" "$(fleet up --run "$RUN_B" "$W-1")" \
+	"skipped $W-1: no --run for its harness fake-a"
 agent1="$(jq -r --arg n "$W-1" '.workers[] | select(.name == $n) | .id' <<<"$CREATED")"
 check "stop closed the pane and reported health stopped" '.health.state == "stopped"' "$(hjson 200 GET "/agents/$agent1")"
 
@@ -219,7 +237,7 @@ same "move: the pane changed window, into the window with room" "$(pane_of "$W-3
 ok "move wrote big-one/$W-3"
 fleet stop "$W-7" >/dev/null
 same "big-one has room after a stop" "$(windows)" "baby-sqli 1 big-one 7 big-one-2 3 heap-1 1 rev-me 2 "
-added="$(fleet add "big one" -n 2 --run "$RUN_CMD")"
+added="$(fleet add "big one" -n 2 --run "$RUN_A")"
 same "fleet add launched 2 workers" "$(grep -c '^launched ' <<<"$added")" 2
 same "the first goes into the first window with room" "$(windows)" "baby-sqli 1 big-one 8 big-one-2 4 heap-1 1 rev-me 2 "
 

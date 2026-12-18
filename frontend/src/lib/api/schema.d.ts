@@ -1880,8 +1880,9 @@ export interface paths {
         /**
          * Create a supervisor with its workers
          * @description Creates, in one transaction, a supervisor (an agent with `kind: supervisor`, never
-         *     assigned) and its workers: `count` workers for each challenge in `challenges`, assigned to
-         *     it, named `<name_prefix>-<n>` (skipping names in use), with the given harness and model.
+         *     assigned) and its workers: every challenge in `challenge_ids` gets every group in
+         *     `workers`, `count` workers each, named `<name_prefix>-<n>` (skipping names in use), with
+         *     the group's harness and model, so one challenge can have Claude Code and Codex workers.
          *     The caller owns all of them. Every agent gets a token stored encrypted (as
          *     `createAgentToken`); the response shows only the supervisor's (`token`, with its
          *     AGENTS.md). Workers' tokens are never shown: the supervisor fetches them
@@ -3238,20 +3239,30 @@ export interface components {
             harness?: string | null;
             model?: string | null;
             description?: string;
-            worker_harness?: string | null;
-            worker_model?: string | null;
-            /** @description Workers are named `<prefix>-1`, `<prefix>-2`, ... skipping names in use. */
-            worker_name_prefix: string;
             /**
-             * @description Workers per challenge (each `challenge_id` once). Empty: a supervisor without workers
-             *     yet (add them later with `addSupervisorWorkers` or an instruction).
+             * @description The challenges that get workers, each once. Empty: a supervisor without workers yet
+             *     (add them later with `addSupervisorWorkers` or an instruction).
              */
-            challenges: components["schemas"]["SupervisorChallengeCount"][];
+            challenge_ids: string[];
+            /**
+             * @description The workers each challenge gets, one group per harness and model; required to have a
+             *     group when `challenge_ids` isn't empty. Workers are created challenge by challenge, in
+             *     the order of the groups, so with groups `claude` (2) and `codex` (1) the first
+             *     challenge gets `claude-1`, `claude-2` and `codex-1`, the next `claude-3`, `claude-4`
+             *     and `codex-2`.
+             */
+            workers: components["schemas"]["SupervisorWorkerGroup"][];
         };
-        SupervisorChallengeCount: {
-            /** Format: uuid */
-            challenge_id: string;
+        SupervisorWorkerGroup: {
+            harness?: string | null;
+            model?: string | null;
+            /** @description Workers of this group on each challenge. */
             count: number;
+            /**
+             * @description Workers are named `<prefix>-1`, `<prefix>-2`, ... skipping names in use; two groups may
+             *     share a prefix.
+             */
+            name_prefix: string;
         };
         SupervisorCreated: {
             supervisor: components["schemas"]["Agent"];
@@ -3260,7 +3271,7 @@ export interface components {
              *     `createAgentToken` returns them.
              */
             token: components["schemas"]["AgentTokenCreated"];
-            /** @description The workers, in the order of `challenges`, then by name. */
+            /** @description The workers, in the order they were created (see `workers` of the request). */
             workers: components["schemas"]["Agent"][];
         };
         AddWorkersRequest: {

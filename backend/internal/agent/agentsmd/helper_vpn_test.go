@@ -16,9 +16,9 @@ import (
 	"github.com/yorukot/centrum/backend/internal/agent/agentsmd"
 )
 
-// The helper's vpn commands and fleet up's proxy variables, against a fake
-// server, with fake sudo, wg-quick, openvpn and ssh on PATH that log their
-// arguments and check the modes of the files they get.
+// The helper's vpn commands, and fleet up's proxy variables and commands per
+// harness, against a fake server, with fake sudo, wg-quick, openvpn and ssh on
+// PATH that log their arguments and check the modes of the files they get.
 
 const (
 	helperToken = "tok-very-secret"
@@ -28,6 +28,7 @@ const (
 	ovpnID      = "0193a5b2-0000-7000-8000-000000000002"
 	socksID     = "0193a5b2-0000-7000-8000-000000000003"
 	workerID    = "0193a5b2-0000-7000-8000-00000000bbbb"
+	codexID     = "0193a5b2-0000-7000-8000-00000000dddd"
 )
 
 // Secrets that must never reach the helper's output.
@@ -61,6 +62,14 @@ exit 1
 `,
 }
 
+// worker is a FleetWorker on baby-sqli.
+func worker(id, name, harness, model string) map[string]any {
+	return map[string]any{
+		"id": id, "name": name, "harness": harness, "model": model, "dir": "baby-sqli/" + name, "window": "baby-sqli",
+		"challenge": map[string]any{"id": "c1", "name": "baby-sqli", "competition_id": compID, "competition_name": "ACME CTF"},
+	}
+}
+
 func helperFleet() map[string]any {
 	summary := map[string]any{"endpoint": "vpn.acme.ctf:51820", "username": nil, "addresses": []string{}, "routes": []string{},
 		"dns": []string{}, "host_key_fingerprint": nil, "ignored": []string{}}
@@ -70,10 +79,7 @@ func helperFleet() map[string]any {
 	}
 	return map[string]any{
 		"supervisor": "overseer", "max_workers_per_window": 8, "windows": []any{},
-		"workers": []any{map[string]any{
-			"id": workerID, "name": "claude-1", "dir": "baby-sqli/claude-1", "window": "baby-sqli",
-			"challenge": map[string]any{"id": "c1", "name": "baby-sqli", "competition_id": compID, "competition_name": "ACME CTF"},
-		}},
+		"workers": []any{worker(workerID, "claude-1", "claude-code", "claude-opus-5-5"), worker(codexID, "codex-1", "codex", "gpt-5.6-sol (xhigh)")},
 		"tunnels": []any{tunnel(wgID, "acme wg", "wireguard"), tunnel(ovpnID, "acme ovpn", "openvpn"), tunnel(socksID, "acme socks", "socks5")},
 	}
 }
@@ -107,8 +113,9 @@ func helperServer(t *testing.T) *httptest.Server {
 				out[k] = v
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "config": out})
-		case path == "/me/fleet/workers/"+workerID+"/agents-md":
-			_ = json.NewEncoder(w).Encode(map[string]any{"dir": "baby-sqli/claude-1", "content": "# worker\n",
+		case path == "/me/fleet/workers/"+workerID+"/agents-md" || path == "/me/fleet/workers/"+codexID+"/agents-md":
+			name := map[string]string{workerID: "claude-1", codexID: "codex-1"}[strings.Split(path, "/")[4]]
+			_ = json.NewEncoder(w).Encode(map[string]any{"dir": "baby-sqli/" + name, "content": "# worker\n",
 				"env_file": "CENTRUM_URL=x\nCENTRUM_TOKEN=worker-token\n"})
 		case strings.HasSuffix(path, "/health"):
 			_, _ = w.Write([]byte(`{}`))
@@ -276,6 +283,41 @@ func TestHelperFleetUpProxy(t *testing.T) {
 		"HTTPS_PROXY=socks5h://team:socks-password@proxy.acme.ctf:1080\n", "NO_PROXY=localhost,127.0.0.1,::1,127.0.0.1\n"} {
 		if !strings.Contains(env, want) {
 			t.Fatalf("the pane's environment:\n%s\nwant %q", env, want)
+		}
+	}
+}
+
+// fleet up --run HARNESS=CMD launches each worker with its harness's command,
+// with bash, and its model and effort level in $CENTRUM_MODEL and
+// $CENTRUM_EFFORT; a worker whose harness has no --run is skipped.
+func TestHelperFleetUpHarnesses(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	h := newHelper(t)
+	sock := "centrum-test-" + filepath.Base(h.dir)
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", sock, "kill-server").Run() })
+	env := []string{"CENTRUM_TMUX_SOCKET=" + sock, "TMUX="}
+	cmd := func(tag string) string {
+		return `printf '[%s]' ` + tag + ` "$CENTRUM_MODEL" ${CENTRUM_EFFORT:+--effort "$CENTRUM_EFFORT"} > args.txt; sleep 30`
+	}
+	out, code := h.run(t, env, "fleet", "up", "--run", "claude-code="+cmd("claude"))
+	if code != 0 || !strings.Contains(out, "launched claude-1") || !strings.Contains(out, "skipped codex-1: no --run for its harness codex") {
+		t.Fatalf("fleet up with Claude Code's command only: exit %d\n%s", code, out)
+	}
+	out, code = h.run(t, env, "fleet", "up", "--run", "claude-code="+cmd("claude"), "--run", "codex="+cmd("codex"))
+	if code != 0 || !strings.Contains(out, "skipped claude-1: running") || !strings.Contains(out, "launched codex-1") {
+		t.Fatalf("fleet up with both commands: exit %d\n%s", code, out)
+	}
+	for name, want := range map[string]string{"claude-1": "[claude][claude-opus-5-5]", "codex-1": "[codex][gpt-5.6-sol][--effort][xhigh]"} {
+		file := filepath.Join(h.dir, "baby-sqli", name, "args.txt")
+		var got string
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && got == ""; time.Sleep(50 * time.Millisecond) {
+			b, _ := os.ReadFile(file)
+			got = string(b)
+		}
+		if got != want {
+			t.Errorf("%s ran with %q, want %q", name, got, want)
 		}
 	}
 }

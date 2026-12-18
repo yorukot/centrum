@@ -62,14 +62,17 @@ folder, name or ID):
                          Challenges you can put workers on.
   fleet thread [--after N]
                          The thread with your user.
-  fleet up --run CMD [NAME|CHALLENGE...]
+  fleet up --run [HARNESS=]CMD... [NAME|CHALLENGE...]
                          Write the workers' folders and launch every worker
-                         without a live pane (CMD runs in the worker's
-                         folder; \$CENTRUM_KICKOFF holds the first prompt).
+                         without a live pane. CMD runs with bash in the
+                         worker's folder: \$CENTRUM_KICKOFF holds the first
+                         prompt, \$CENTRUM_MODEL and \$CENTRUM_EFFORT the
+                         worker's model. HARNESS=CMD is for the workers of
+                         that harness; a plain CMD for the others.
   fleet peek NAME [-n 40]
                          The last lines of the worker's pane.
   fleet send NAME TEXT   Type TEXT into the worker's pane, then Enter.
-  fleet restart NAME [--run CMD]
+  fleet restart NAME [--run [HARNESS=]CMD...]
                          Relaunch the worker in its folder (default: the
                          pane's last CMD).
   fleet stop NAME|CHALLENGE
@@ -79,9 +82,10 @@ folder, name or ID):
                          crashed, stopped.
   fleet report [FILE|-] [-m TEXT]
                          Post a report to your user.
-  fleet add CHALLENGE [-n N] [--harness H] [--model M] [--prefix P] [--run CMD]
+  fleet add CHALLENGE [-n N] [--harness H] [--model M] [--prefix P]
+                    [--run [HARNESS=]CMD...]
                          Add workers (and launch them with --run).
-  fleet move NAME CHALLENGE [--run CMD]
+  fleet move NAME CHALLENGE [--run [HARNESS=]CMD...]
                          Move a worker and relaunch it in its new folder.
   fleet archive NAME     Archive a worker and close its pane.
   vpn [status]           Your tunnels (VPN, SSH, proxy) and whether each is up.
@@ -417,6 +421,55 @@ cmd_flag() {
 
 TAB=$'\t'
 KICKOFF="Read AGENTS.md in this folder and follow it."
+
+# The --run options of a command, in order: RUN_HARNESS[i] is the harness
+# (lowercase) of a HARNESS=CMD, or empty for a plain CMD; RUN_CMD[i] the
+# command. A fleet can mix harnesses (Claude Code and Codex workers on one
+# challenge), and each needs its own command.
+RUN_HARNESS=()
+RUN_CMD=()
+add_run() {
+	if [[ "$1" =~ ^([a-z0-9][a-z0-9._-]*)=(.+)$ ]]; then
+		RUN_HARNESS+=("${BASH_REMATCH[1]}")
+		RUN_CMD+=("${BASH_REMATCH[2]}")
+	else
+		RUN_HARNESS+=("")
+		RUN_CMD+=("$1")
+	fi
+}
+
+# run_for <harness>: the command of the harness's --run, else of the plain
+# --run; empty when neither was given.
+run_for() {
+	local h i plain=""
+	h="$(lower "$1")"
+	for ((i = 0; i < ${#RUN_CMD[@]}; i++)); do
+		if [[ -z "${RUN_HARNESS[i]}" ]]; then
+			plain="${RUN_CMD[i]}"
+		elif [[ "${RUN_HARNESS[i]}" == "$h" ]]; then
+			printf '%s' "${RUN_CMD[i]}"
+			return
+		fi
+	done
+	printf '%s' "$plain"
+}
+
+# worker_harness <worker id>: the worker's harness in the snapshot; empty
+# without one.
+worker_harness() {
+	jq -r --arg w "$1" '.workers[] | select(.id == $w) | .harness // ""' "$TMP/fleet.json"
+}
+
+# given_run: for restart and move, the --run for the harness of W_ID (set by
+# worker_pane); empty without --run. Fails when no --run fits the harness.
+given_run() {
+	local h run
+	((${#RUN_CMD[@]})) || return 0
+	h="$(worker_harness "$W_ID")"
+	run="$(run_for "$h")"
+	[[ -n "$run" ]] || die "no --run for the harness of $W_NAME (${h:-none})"
+	printf '%s' "$run"
+}
 # PANE_ENV: the environment of a worker's pane. The CENTRUM_* variables are
 # set empty in case the tmux server has the supervisor's (a server started
 # from a shell that loaded centrum.env): the worker's helper then reads its
@@ -589,7 +642,10 @@ window_name() {
 
 # launch <id> <name> <dir> <window> <run>: a new pane for the worker in the
 # first of its challenge's windows with room (a new window when none has),
-# running <run> in its folder. remain-on-exit is set on a new window in the
+# running <run> in its folder. tmux runs a command given as one argument with
+# the user's shell, and zsh doesn't split ${CENTRUM_EFFORT:+--effort "..."}
+# into two words, so <run> runs with bash, given as several arguments, which
+# tmux runs without a shell. remain-on-exit is set on a new window in the
 # same tmux command that creates it, so a command that fails at once leaves
 # a dead pane to read.
 launch() {
@@ -597,13 +653,13 @@ launch() {
 	wid="$(window_of "$win")"
 	if [[ -z "$wid" ]]; then
 		[[ -n "$SESSION" ]] || session_target
-		pane="$(tm new-window -d -a -t "$SESSION:{end}" -n "$(window_name "$win")" -c "$HERE/$dir" "${PENV[@]}" -P -F '#{pane_id}' "$run" \; \
+		pane="$(tm new-window -d -a -t "$SESSION:{end}" -n "$(window_name "$win")" -c "$HERE/$dir" "${PENV[@]}" -P -F '#{pane_id}' "$BASH" -c "$run" \; \
 			set-option -w -t "$SESSION:{end}" remain-on-exit on \; \
 			set-option -w -t "$SESSION:{end}" @centrum_fleet "$(fleet_id)" \; \
 			set-option -w -t "$SESSION:{end}" @centrum_window "$win")"
 	else
 		tm select-layout -t "$wid" tiled >/dev/null 2>&1 || true
-		pane="$(tm split-window -d -t "$wid" -c "$HERE/$dir" "${PENV[@]}" -P -F '#{pane_id}' "$run")" || return 1
+		pane="$(tm split-window -d -t "$wid" -c "$HERE/$dir" "${PENV[@]}" -P -F '#{pane_id}' "$BASH" -c "$run")" || return 1
 		tm select-layout -t "$wid" tiled >/dev/null 2>&1 || true
 	fi
 	[[ -n "$pane" ]] || return 1
@@ -634,7 +690,7 @@ start() {
 	pane_env "$id"
 	pane="$(pane_field "$id" 2)"
 	if [[ -n "$pane" && "$(pane_field "$id" 6)" == "$win" ]]; then
-		tm respawn-pane -k -t "$pane" -c "$HERE/$dir" "${PENV[@]}" "$run" || return 1
+		tm respawn-pane -k -t "$pane" -c "$HERE/$dir" "${PENV[@]}" "$BASH" -c "$run" || return 1
 		tm set-option -p -t "$pane" @centrum_run "$run"
 	else
 		[[ -z "$pane" ]] || close "$pane"
@@ -658,24 +714,24 @@ JQ_AGO='def ago: if . == null then "never" else (now - (sub("\\.[0-9]+"; "") | f
 	  else "\($s / 3600 | floor)h ago" end end;'
 
 fleet_status() {
-	local id win name chal seen status health pane
+	local id win name harness model chal seen status health pane
 	need_jq
 	snapshot
 	if command -v tmux >/dev/null 2>&1; then panes; else : >"$TMP/panes"; fi
 	{
-		printf 'WINDOW\tWORKER\tCHALLENGE\tSEEN\tSTATUS\tPANE\tHEALTH\n'
-		jq -r "$JQ_AGO"'.workers[] | [.id, (.window // "-"), .name,
+		printf 'WINDOW\tWORKER\tHARNESS\tMODEL\tCHALLENGE\tSEEN\tSTATUS\tPANE\tHEALTH\n'
+		jq -r "$JQ_AGO"'.workers[] | [.id, (.window // "-"), .name, (.harness // "-"), (.model // "-"),
 			((.challenge.name // "-") + (if .challenge.solved then " (solved)" else "" end)),
 			(.freshness + " " + (.last_seen_at | ago)), (.participation.status // "-"),
 			(.health.state // "-")] | map(gsub("[\t\n\r]"; " ")) | @tsv' "$TMP/fleet.json" |
-			while IFS="$TAB" read -r id win name chal seen status health; do
+			while IFS="$TAB" read -r id win name harness model chal seen status health; do
 				pane="none"
 				if [[ -n "$(pane_field "$id" 2)" ]]; then
 					pane="live"
 					[[ "$(pane_field "$id" 3)" != 1 ]] || pane="dead($(pane_field "$id" 4))"
 					win="$(pane_field "$id" 7)"
 				fi
-				printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$win" "$name" "$chal" "$seen" "$status" "$pane" "$health"
+				printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$win" "$name" "$harness" "$model" "$chal" "$seen" "$status" "$pane" "$health"
 			done
 	} | table
 }
@@ -724,15 +780,15 @@ wanted() {
 }
 
 fleet_up() {
-	local run="" targets=() id name dir win chal cid any=false rc
+	local run targets=() id name dir win chal cid h any=false rc
 	while (($#)); do
 		case "$1" in
-		--run) run="${2:?--run needs a command}"; shift 2 ;;
+		--run) add_run "${2:?--run needs a command}"; shift 2 ;;
 		-*) die "fleet up: unknown option $1" ;;
 		*) targets+=("$1"); shift ;;
 		esac
 	done
-	[[ -n "$run" ]] || die "usage: fleet up --run CMD [NAME|CHALLENGE...]"
+	((${#RUN_CMD[@]})) || die "usage: fleet up --run [HARNESS=]CMD... [NAME|CHALLENGE...]"
 	need_jq
 	need_tmux
 	snapshot
@@ -749,6 +805,12 @@ fleet_up() {
 		fi
 		if [[ -n "$(pane_field "$id" 2)" && "$(pane_field "$id" 3)" == 0 ]]; then
 			printf 'skipped %s: running\n' "$name"
+			continue
+		fi
+		h="$(worker_harness "$id")"
+		run="$(run_for "$h")"
+		if [[ -z "$run" ]]; then
+			printf 'skipped %s: no --run for its harness %s\n' "$name" "${h:-(none)}"
 			continue
 		fi
 		dir="$(write_files "$id")" || {
@@ -816,17 +878,18 @@ fleet_send() {
 }
 
 fleet_restart() {
-	local who="${1:-}" run=""
-	[[ -n "$who" ]] || die "usage: fleet restart NAME [--run CMD]"
+	local who="${1:-}" run
+	[[ -n "$who" ]] || die "usage: fleet restart NAME [--run [HARNESS=]CMD...]"
 	shift
 	while (($#)); do
 		case "$1" in
-		--run) run="${2:?--run needs a command}"; shift 2 ;;
+		--run) add_run "${2:?--run needs a command}"; shift 2 ;;
 		*) die "fleet restart: unknown option $1" ;;
 		esac
 	done
 	worker_pane "$who"
 	[[ "$W_DIR" != - ]] || die "$W_NAME has no challenge assigned"
+	run="$(given_run)" || exit 1
 	[[ -n "$run" ]] || run="$(pane_field "$W_ID" 8)"
 	[[ -n "$run" ]] || die "$W_NAME has no pane to take the command from; pass --run CMD"
 	W_DIR="$(write_files "$W_ID")" || exit $?
@@ -899,8 +962,8 @@ fleet_report() {
 }
 
 fleet_add() {
-	local what="${1:-}" q="" run="" cid id name dir rc
-	[[ -n "$what" ]] || die "usage: fleet add CHALLENGE [-n N] [--harness H] [--model M] [--prefix P] [--run CMD]"
+	local what="${1:-}" q="" run cid id name dir h rc
+	[[ -n "$what" ]] || die "usage: fleet add CHALLENGE [-n N] [--harness H] [--model M] [--prefix P] [--run [HARNESS=]CMD...]"
 	shift
 	while (($#)); do
 		case "$1" in
@@ -908,45 +971,51 @@ fleet_add() {
 		--harness) q+="&harness=$(urlencode "${2:?--harness needs a value}")"; shift 2 ;;
 		--model) q+="&model=$(urlencode "${2:?--model needs a value}")"; shift 2 ;;
 		--prefix) q+="&name_prefix=$(urlencode "${2:?--prefix needs a value}")"; shift 2 ;;
-		--run) run="${2:?--run needs a command}"; shift 2 ;;
+		--run) add_run "${2:?--run needs a command}"; shift 2 ;;
 		*) die "fleet add: unknown option $1" ;;
 		esac
 	done
 	need_jq
-	[[ -z "$run" ]] || need_tmux
+	((!${#RUN_CMD[@]})) || need_tmux
 	cid="$(challenge_id "$what")"
 	# Not retried after a lost response: that could add the workers twice.
 	NO_RETRY=1 jcall POST "/me/fleet/workers?challenge_id=$(urlencode "$cid")$q"
 	cp "$TMP/body" "$TMP/added.json"
 	jq -r '.items[] | "added \(.name) in \(.dir)"' "$TMP/added.json"
-	if [[ -z "$run" ]]; then
+	if ((!${#RUN_CMD[@]})); then
 		printf 'Launch them with: %s fleet up --run CMD %s\n' "$PROG" "$(jq -r '[.items[].name] | join(" ")' "$TMP/added.json")"
 		return
 	fi
 	snapshot
 	panes
-	while IFS="$TAB" read -r id name; do
+	while IFS="$TAB" read -r id name h; do
+		run="$(run_for "$h")"
+		if [[ -z "$run" ]]; then
+			printf 'not launched %s: no --run for its harness %s\n' "$name" "${h:-(none)}"
+			continue
+		fi
 		dir="$(write_files "$id")" || {
 			rc=$?
 			((rc != 3)) || exit 3
 			continue
 		}
 		start "$id" "$name" "$dir" "${dir%%/*}" "$run" || printf '%s: could not launch %s\n' "$PROG" "$name" >&2
-	done < <(jq -r '.items[] | [.id, .name] | @tsv' "$TMP/added.json")
+	done < <(jq -r '.items[] | [.id, .name, (.harness // "")] | @tsv' "$TMP/added.json")
 	attach_hint
 }
 
 fleet_move() {
-	local who="${1:-}" what="${2:-}" run="" cid dir
-	[[ -n "$who" && -n "$what" ]] || die "usage: fleet move NAME CHALLENGE [--run CMD]"
+	local who="${1:-}" what="${2:-}" run cid dir
+	[[ -n "$who" && -n "$what" ]] || die "usage: fleet move NAME CHALLENGE [--run [HARNESS=]CMD...]"
 	shift 2
 	while (($#)); do
 		case "$1" in
-		--run) run="${2:?--run needs a command}"; shift 2 ;;
+		--run) add_run "${2:?--run needs a command}"; shift 2 ;;
 		*) die "fleet move: unknown option $1" ;;
 		esac
 	done
 	worker_pane "$who"
+	run="$(given_run)" || exit 1
 	[[ -n "$run" ]] || run="$(pane_field "$W_ID" 8)"
 	cid="$(challenge_id "$what")"
 	jcall PUT "/me/fleet/workers/$(urlencode "$W_ID")/assignment?challenge_id=$(urlencode "$cid")"
@@ -1258,7 +1327,13 @@ vpn_down() {
 PENV=()
 pane_env() {
 	PENV=("${PANE_ENV[@]}")
-	local line id kind url host
+	local line id kind url host model effort=""
+	# "gpt-5.6-sol (xhigh)": the model ID, and the thinking or effort level.
+	model="$(jq -r --arg w "$1" '.workers[] | select(.id == $w) | .model // ""' "$TMP/fleet.json")"
+	if [[ "$model" =~ ^(.*[^[:space:]])[[:space:]]*\(([^()]*)\)$ ]]; then
+		model="${BASH_REMATCH[1]}" effort="${BASH_REMATCH[2]}"
+	fi
+	PENV+=(-e "CENTRUM_MODEL=$model" -e "CENTRUM_EFFORT=$effort")
 	line="$(jq -r --arg w "$1" '(.workers[] | select(.id == $w) | .challenge.competition_id // empty) as $c
 		| .tunnels[] | select(.competition_id == $c and (.kind == "ssh" or .kind == "socks5" or .kind == "http"))
 		| [.id, .kind] | @tsv' "$TMP/fleet.json" | head -n 1)"

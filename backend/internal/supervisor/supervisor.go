@@ -118,7 +118,7 @@ func trimmed(s *string) *string {
 // AddRequest resolves an AddWorkersRequest against the defaults (absent
 // harness, model and name_prefix take them; null harness or model clears
 // them). Field errors go to v.
-func AddRequest(v *httpapi.Validator, req api.AddWorkersRequest, def Spec) (Batch, Spec) {
+func AddRequest(v *httpapi.Validator, req api.AddWorkersRequest, def Spec) Batch {
 	v.Check(req.ChallengeID != uuid.Nil, "challenge_id", "is required")
 	count := 1
 	if req.Count != nil {
@@ -142,7 +142,7 @@ func AddRequest(v *httpapi.Validator, req api.AddWorkersRequest, def Spec) (Batc
 	if spec.Model != nil {
 		v.Length("model", *spec.Model, 0, MaxHarnessLength)
 	}
-	return Batch{ChallengeID: req.ChallengeID, Count: count}, spec
+	return Batch{ChallengeID: req.ChallengeID, Count: count, Spec: spec}
 }
 
 // create implements POST /supervisors.
@@ -163,8 +163,6 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	n := New{
 		TeamID: req.TeamID, Name: strings.TrimSpace(req.Name), Harness: trimmed(req.Harness), Model: trimmed(req.Model),
-		Workers: Spec{Harness: trimmed(req.WorkerHarness), Model: trimmed(req.WorkerModel),
-			Prefix: strings.TrimSpace(req.WorkerNamePrefix)},
 		OwnerID: p.UserID,
 	}
 	if req.Description != nil {
@@ -172,30 +170,47 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	var v httpapi.Validator
 	v.Length("name", n.Name, 1, maxNameLength)
-	for field, s := range map[string]*string{"harness": n.Harness, "model": n.Model,
-		"worker_harness": n.Workers.Harness, "worker_model": n.Workers.Model} {
+	for field, s := range map[string]*string{"harness": n.Harness, "model": n.Model} {
 		if s != nil {
 			v.Length(field, *s, 0, MaxHarnessLength)
 		}
 	}
 	v.Length("description", n.Description, 0, maxDescriptionLength)
-	v.Check(ValidPrefix(n.Workers.Prefix), "worker_name_prefix", "must be 1-80 characters of A-Za-z0-9._- not starting with . _ or -")
-	v.Check(req.Challenges != nil, "challenges", "is required")
-	v.Check(len(req.Challenges) <= MaxCreateChallenges, "challenges", "at most 32 challenges")
-	seen := map[uuid.UUID]bool{}
-	total := 0
-	for _, c := range req.Challenges {
-		switch {
-		case c.ChallengeID == uuid.Nil:
-			v.Add("challenges.challenge_id", "is required")
-		case seen[c.ChallengeID]:
-			v.Add("challenges.challenge_id", "lists a challenge twice")
+	v.Check(req.ChallengeIDs != nil, "challenge_ids", "is required")
+	v.Check(len(req.ChallengeIDs) <= MaxCreateChallenges, "challenge_ids", "at most 32 challenges")
+	v.Check(req.Workers != nil, "workers", "is required")
+	v.Check(len(req.Workers) <= MaxWorkerGroups, "workers", "at most 10 groups")
+	v.Check(len(req.ChallengeIDs) == 0 || len(req.Workers) > 0, "workers", "needs a group when challenges are given")
+	// Each group is a batch without its challenge yet.
+	groups := make([]Batch, 0, len(req.Workers))
+	perChallenge := 0
+	for _, g := range req.Workers {
+		spec := Spec{Harness: trimmed(g.Harness), Model: trimmed(g.Model), Prefix: strings.TrimSpace(g.NamePrefix)}
+		for field, s := range map[string]*string{"workers.harness": spec.Harness, "workers.model": spec.Model} {
+			if s != nil {
+				v.Length(field, *s, 0, MaxHarnessLength)
+			}
 		}
-		seen[c.ChallengeID] = true
-		v.Check(c.Count >= 1 && c.Count <= domain.MaxWorkersPerSupervisor, "challenges.count", "must be between 1 and 50")
-		total += c.Count
-		n.Batches = append(n.Batches, Batch{ChallengeID: c.ChallengeID, Count: c.Count})
+		v.Check(ValidPrefix(spec.Prefix), "workers.name_prefix", "must be 1-80 characters of A-Za-z0-9._- not starting with . _ or -")
+		v.Check(g.Count >= 1 && g.Count <= domain.MaxWorkersPerSupervisor, "workers.count", "must be between 1 and 50")
+		groups = append(groups, Batch{Count: g.Count, Spec: spec})
+		perChallenge += g.Count
 	}
+	seen := map[uuid.UUID]bool{}
+	for _, id := range req.ChallengeIDs {
+		switch {
+		case id == uuid.Nil:
+			v.Add("challenge_ids", "is required")
+		case seen[id]:
+			v.Add("challenge_ids", "lists a challenge twice")
+		}
+		seen[id] = true
+		for _, b := range groups {
+			b.ChallengeID = id
+			n.Batches = append(n.Batches, b)
+		}
+	}
+	total := len(req.ChallengeIDs) * perChallenge
 	if v.Failed(w, r) {
 		return
 	}
@@ -205,7 +220,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := Create(ctx, h.d, n)
 	if errors.Is(err, assignment.ErrUnknownChallenge) {
-		httpapi.InvalidField(w, r, "challenges.challenge_id", "is not a challenge of this team")
+		httpapi.InvalidField(w, r, "challenge_ids", "is not a challenge of this team")
 		return
 	}
 	if WriteError(w, r, err) {
@@ -272,11 +287,11 @@ func (h *handler) addWorkers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var v httpapi.Validator
-	batch, spec := AddRequest(&v, req, def)
+	batch := AddRequest(&v, req, def)
 	if v.Failed(w, r) {
 		return
 	}
-	added, err := AddWorkers(ctx, h.d, sup.ID, []Batch{batch}, spec,
+	added, err := AddWorkers(ctx, h.d, sup.ID, []Batch{batch},
 		Adder{Actor: activity.Human(p.UserID), TokenBy: &p.UserID})
 	if WriteError(w, r, err) {
 		return

@@ -16,8 +16,9 @@ import (
 	"github.com/yorukot/centrum/backend/internal/testutil"
 )
 
-// setup is a team with a supervisor created through POST /supervisors: two
-// workers on the fixture's challenge and one on a second challenge.
+// setup is a team with a supervisor created through POST /supervisors with
+// two workers on the fixture's challenge, and one more added on a second
+// challenge.
 type setup struct {
 	env      *testutil.Env
 	fx       testutil.Fixture
@@ -35,12 +36,14 @@ func newSetup(t *testing.T) *setup {
 	s := &setup{env: env, fx: fx, owner: env.AsUser(fx.Owner), workerOf: map[string]api.Agent{}}
 	s.second = env.CreateChallenge(fx.CompetitionID, "Heap 1", "pwn")
 	s.owner.Post("/supervisors", map[string]any{
-		"team_id": fx.TeamID, "name": "overseer", "harness": "claude-code", "worker_harness": "claude-code",
-		"worker_model": "opus", "worker_name_prefix": "claude",
-		"challenges": []map[string]any{{"challenge_id": fx.ChallengeID, "count": 2}, {"challenge_id": s.second, "count": 1}},
+		"team_id": fx.TeamID, "name": "overseer", "harness": "claude-code", "challenge_ids": []uuid.UUID{fx.ChallengeID},
+		"workers": []map[string]any{{"harness": "claude-code", "model": "opus", "count": 2, "name_prefix": "claude"}},
 	}).Expect(http.StatusCreated).JSON(&s.created)
+	var added api.List[api.Agent]
+	s.owner.Post("/supervisors/"+s.created.Supervisor.ID.String()+"/workers", map[string]any{"challenge_id": s.second}).
+		Expect(http.StatusCreated).JSON(&added)
 	s.sup = env.AsAgent(s.created.Token.Secret)
-	for _, w := range s.created.Workers {
+	for _, w := range append(s.created.Workers, added.Items...) {
 		s.workerOf[w.Name] = w
 	}
 	return s
@@ -50,7 +53,7 @@ func TestCreateSupervisor(t *testing.T) {
 	s := newSetup(t)
 	c := s.created
 	if c.Supervisor.Kind != domain.AgentSupervisor || c.Supervisor.Assignment != nil || c.Supervisor.Fleet == nil ||
-		c.Supervisor.Fleet.WorkerCount != 3 || c.Supervisor.SupervisorID != nil {
+		c.Supervisor.Fleet.WorkerCount != 2 || c.Supervisor.SupervisorID != nil {
 		t.Fatalf("supervisor: %+v", c.Supervisor)
 	}
 	if n := strings.Count(c.Token.AgentsMd, c.Token.Secret); n != 1 || !strings.Contains(c.Token.AgentsMd, "./centrum fleet checkin") {
@@ -68,11 +71,8 @@ func TestCreateSupervisor(t *testing.T) {
 			t.Fatalf("worker: %+v", w)
 		}
 	}
-	if strings.Join(names, ",") != "claude-1,claude-2,claude-3" {
+	if strings.Join(names, ",") != "claude-1,claude-2" || c.Workers[0].Assignment.ChallengeID != s.fx.ChallengeID {
 		t.Fatalf("names: %v", names)
-	}
-	if c.Workers[0].Assignment.ChallengeID != s.fx.ChallengeID || c.Workers[2].Assignment.ChallengeID != s.second {
-		t.Fatal("workers are not in the order of challenges")
 	}
 	var list api.List[api.Agent]
 	s.owner.Get("/agents?supervisor_id=" + c.Supervisor.ID.String()).Expect(http.StatusOK).JSON(&list)
@@ -102,27 +102,58 @@ func TestCreateSupervisor(t *testing.T) {
 	// Supervisors are never assigned.
 	s.owner.Put("/agents/"+c.Supervisor.ID.String()+"/assignment", map[string]any{"challenge_id": s.fx.ChallengeID}).
 		ExpectProblem(http.StatusConflict, httpapi.ProblemConflict)
+
+	// Mixed groups: every challenge gets every group, challenge by challenge;
+	// a group that shares a prefix goes on numbering (claude-1 to 3 are taken).
+	var mixed api.SupervisorCreated
+	s.owner.Post("/supervisors", map[string]any{
+		"team_id": s.fx.TeamID, "name": "mixed", "challenge_ids": []uuid.UUID{s.fx.ChallengeID, s.second},
+		"workers": []map[string]any{
+			{"harness": "claude-code", "model": "opus (max)", "count": 1, "name_prefix": "claude"},
+			{"harness": "codex", "model": "gpt-5.6-sol", "count": 2, "name_prefix": "codex"},
+			{"harness": "claude-code", "model": "sonnet", "count": 1, "name_prefix": "claude"},
+		},
+	}).Expect(http.StatusCreated).JSON(&mixed)
+	var got []string
+	for _, w := range mixed.Workers {
+		ch := "first"
+		if w.Assignment.ChallengeID == s.second {
+			ch = "second"
+		}
+		got = append(got, w.Name+" "+deref(w.Harness)+" "+deref(w.Model)+" "+ch)
+	}
+	want := []string{
+		"claude-4 claude-code opus (max) first", "codex-1 codex gpt-5.6-sol first", "codex-2 codex gpt-5.6-sol first",
+		"claude-5 claude-code sonnet first",
+		"claude-6 claude-code opus (max) second", "codex-3 codex gpt-5.6-sol second", "codex-4 codex gpt-5.6-sol second",
+		"claude-7 claude-code sonnet second",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("mixed workers:\n%s", strings.Join(got, "\n"))
+	}
 }
 
 func TestCreateSupervisorErrors(t *testing.T) {
 	s := newSetup(t)
-	body := func(name string, challenges ...map[string]any) map[string]any {
-		return map[string]any{"team_id": s.fx.TeamID, "name": name, "worker_name_prefix": "w",
-			"challenges": append([]map[string]any{}, challenges...)}
+	body := func(name string, count int, challenges ...uuid.UUID) map[string]any {
+		return map[string]any{"team_id": s.fx.TeamID, "name": name, "challenge_ids": append([]uuid.UUID{}, challenges...),
+			"workers": []map[string]any{{"count": count, "name_prefix": "w"}}}
 	}
-	s.owner.Post("/supervisors", body("overseer")).ExpectProblem(http.StatusConflict, httpapi.ProblemNameTaken)
-	s.owner.Post("/supervisors", body("x", map[string]any{"challenge_id": uuid.New(), "count": 1})).
+	s.owner.Post("/supervisors", body("overseer", 1)).ExpectProblem(http.StatusConflict, httpapi.ProblemNameTaken)
+	s.owner.Post("/supervisors", body("x", 1, uuid.New())).ExpectProblem(http.StatusUnprocessableEntity, httpapi.ProblemValidation)
+	s.owner.Post("/supervisors", body("x", 51, s.fx.ChallengeID)).ExpectProblem(http.StatusUnprocessableEntity, httpapi.ProblemValidation)
+	s.owner.Post("/supervisors", body("x", 1, s.fx.ChallengeID, s.fx.ChallengeID)).
 		ExpectProblem(http.StatusUnprocessableEntity, httpapi.ProblemValidation)
-	s.owner.Post("/supervisors", body("x", map[string]any{"challenge_id": s.fx.ChallengeID, "count": 51})).
-		ExpectProblem(http.StatusUnprocessableEntity, httpapi.ProblemValidation)
-	s.owner.Post("/supervisors", body("x", map[string]any{"challenge_id": s.fx.ChallengeID, "count": 30},
-		map[string]any{"challenge_id": s.second, "count": 30})).ExpectProblem(http.StatusUnprocessableEntity, httpapi.ProblemFleetFull)
-	bad := body("x")
-	bad["worker_name_prefix"] = "../x"
+	s.owner.Post("/supervisors", body("x", 30, s.fx.ChallengeID, s.second)).ExpectProblem(http.StatusUnprocessableEntity, httpapi.ProblemFleetFull)
+	bad := body("x", 1)
+	bad["workers"] = []map[string]any{{"count": 1, "name_prefix": "../x"}}
+	s.owner.Post("/supervisors", bad).ExpectProblem(http.StatusUnprocessableEntity, httpapi.ProblemValidation)
+	bad["workers"] = []map[string]any{}
+	bad["challenge_ids"] = []uuid.UUID{s.fx.ChallengeID}
 	s.owner.Post("/supervisors", bad).ExpectProblem(http.StatusUnprocessableEntity, httpapi.ProblemValidation)
 	// No challenges: a supervisor without workers.
 	var c api.SupervisorCreated
-	s.owner.Post("/supervisors", body("empty")).Expect(http.StatusCreated).JSON(&c)
+	s.owner.Post("/supervisors", body("empty", 1)).Expect(http.StatusCreated).JSON(&c)
 	if len(c.Workers) != 0 || c.Supervisor.Fleet == nil || c.Supervisor.Fleet.WorkerCount != 0 {
 		t.Fatalf("empty supervisor: %+v", c)
 	}
@@ -289,7 +320,7 @@ func TestFleetSnapshotAndFiles(t *testing.T) {
 		}
 	}
 	md := s.sup.WithHeader("Accept", "text/markdown").Get("/me/fleet").Expect(http.StatusOK)
-	if !strings.Contains(string(md.Body), "12 workers on 3 challenges") || !strings.Contains(string(md.Body), "- claude-1 (warmup/claude-1): never seen") {
+	if !strings.Contains(string(md.Body), "12 workers on 3 challenges") || !strings.Contains(string(md.Body), "- claude-1 (warmup/claude-1) · claude-code · opus: never seen") {
 		t.Fatalf("fleet Markdown:\n%s", md.Body)
 	}
 

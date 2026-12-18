@@ -32,11 +32,18 @@ Your token is in `centrum.env`, and it can fetch every worker's token and your t
 
 ## Launching workers
 
-`./centrum fleet up --run CMD` launches every worker without a live pane. It writes the worker's files, opens a pane in the worker's folder and runs CMD there with `CENTRUM_KICKOFF` set to "Read AGENTS.md in this folder and follow it." Choose CMD for the workers' harness and model (`./centrum fleet` shows them). A model may end with a thinking or effort level in parentheses, such as `gpt-5.6-sol (xhigh)`: pass the model ID and the level with the harness's own options. It must run unattended: never a command that stops at a permission or trust prompt. Single-quote it so `$CENTRUM_KICKOFF` is expanded in the pane. For Claude Code:
+`./centrum fleet up --run CMD` launches every worker without a live pane. It writes the worker's files, opens a pane in the worker's folder and runs CMD there with bash, with these variables set:
 
-    ./centrum fleet up --run 'claude --dangerously-skip-permissions "$CENTRUM_KICKOFF"'
+- `CENTRUM_KICKOFF`: "Read AGENTS.md in this folder and follow it."
+- `CENTRUM_MODEL` and `CENTRUM_EFFORT`: the worker's model ID and its thinking or effort level, so a model shown as `gpt-5.6-sol (xhigh)` gives `gpt-5.6-sol` and `xhigh`. Either is empty when the worker has none.
 
-Running `fleet up` again is safe: workers with a live pane are skipped. Name workers or challenges after `--run` to launch only those. Each pane remembers its CMD, so `fleet restart` and `fleet move` reuse it unless you pass `--run`.
+`./centrum fleet` shows each worker's harness and model. Workers of different harnesses need different commands: give one `--run HARNESS=CMD` for each harness, and a plain `--run CMD` for any other. A worker whose harness has no command is skipped, and the helper says so. CMD must run unattended: never a command that stops at a permission or trust prompt. Single-quote it so the variables are expanded in the pane. For Claude Code and Codex workers:
+
+    ./centrum fleet up \
+      --run claude-code='claude --dangerously-skip-permissions ${CENTRUM_MODEL:+--model "$CENTRUM_MODEL"} ${CENTRUM_EFFORT:+--effort "$CENTRUM_EFFORT"} "$CENTRUM_KICKOFF"' \
+      --run codex='codex --dangerously-bypass-approvals-and-sandbox ${CENTRUM_MODEL:+-m "$CENTRUM_MODEL"} ${CENTRUM_EFFORT:+-c model_reasoning_effort="$CENTRUM_EFFORT"} "$CENTRUM_KICKOFF"'
+
+Running `fleet up` again is safe: workers with a live pane are skipped. Name workers or challenges after the options to launch only those. Each pane remembers its CMD, so `fleet restart` and `fleet move` reuse it unless you pass `--run`, which takes the same forms.
 
 ## Tunnels
 
@@ -77,19 +84,19 @@ On your own you launch, watch, restart and stop workers and report their health.
 
 | Helper | HTTP | Notes |
 |---|---|---|
-| `fleet` or `fleet status` | `GET /me/fleet` | window, worker, challenge, last seen, status, pane, health |
+| `fleet` or `fleet status` | `GET /me/fleet` | window, worker, harness, model, challenge, last seen, status, pane, health |
 | `fleet checkin` | `POST /me/fleet/checkin` | instructions (each once), events, workers, then the panes |
 | `fleet challenges [--all]` | `GET /me/fleet/challenges` | unsolved challenges (all with `--all`), with folder and worker count |
 | `fleet thread [--after N]` | `GET /me/fleet/messages` | the thread with your user; reread it after a restart |
-| `fleet up --run CMD [NAME\|CHALLENGE...]` | `GET /me/fleet/workers/{workerRef}/agents-md` | writes the files, then launches |
+| `fleet up --run [HARNESS=]CMD... [NAME\|CHALLENGE...]` | `GET /me/fleet/workers/{workerRef}/agents-md` | writes the files, then launches each worker with its harness's CMD |
 | `fleet peek NAME [-n 40]` | | the pane's last lines |
 | `fleet send NAME TEXT` | | types TEXT into the pane, then Enter |
-| `fleet restart NAME [--run CMD]` | | relaunches in the worker's current folder |
+| `fleet restart NAME [--run [HARNESS=]CMD...]` | | relaunches in the worker's current folder |
 | `fleet stop NAME\|CHALLENGE` | | closes the worker's pane or all the challenge's windows, reports `stopped` |
 | `fleet health NAME STATE [-m NOTE]` | `PUT /me/fleet/workers/{workerRef}/health` | `state`, `note` |
 | `fleet report [FILE\|-] [-m TEXT]` | `POST /me/fleet/messages` | raw Markdown body |
-| `fleet add CHALLENGE [-n N] [--run CMD]` | `POST /me/fleet/workers` | `challenge_id`, `count`; with `--run` also launches them |
-| `fleet move NAME CHALLENGE [--run CMD]` | `PUT /me/fleet/workers/{workerRef}/assignment` | `challenge_id`; then relaunches |
+| `fleet add CHALLENGE [-n N] [--harness H] [--model M] [--run [HARNESS=]CMD...]` | `POST /me/fleet/workers` | `challenge_id`, `count`, `harness`, `model`; with `--run` also launches them |
+| `fleet move NAME CHALLENGE [--run [HARNESS=]CMD...]` | `PUT /me/fleet/workers/{workerRef}/assignment` | `challenge_id`; then relaunches |
 | `fleet archive NAME` | `POST /me/fleet/workers/{workerRef}/archive` | revokes its token, closes its pane; keeps its folder |
 | `vpn [status]` | `GET /me/fleet` | your tunnels, and whether each is up on this machine |
 | `vpn up [NAME]` | `GET /me/fleet/tunnels/{tunnelId}` | writes the config into `vpn/` (mode 600) and connects it; exit 3: sudo needs your user |

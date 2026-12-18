@@ -3789,8 +3789,9 @@ paths:
       summary: Create a supervisor with its workers
       description: |
         Creates, in one transaction, a supervisor (an agent with `kind: supervisor`, never
-        assigned) and its workers: `count` workers for each challenge in `challenges`, assigned to
-        it, named `<name_prefix>-<n>` (skipping names in use), with the given harness and model.
+        assigned) and its workers: every challenge in `challenge_ids` gets every group in
+        `workers`, `count` workers each, named `<name_prefix>-<n>` (skipping names in use), with
+        the group's harness and model, so one challenge can have Claude Code and Codex workers.
         The caller owns all of them. Every agent gets a token stored encrypted (as
         `createAgentToken`); the response shows only the supervisor's (`token`, with its
         AGENTS.md). Workers' tokens are never shown: the supervisor fetches them
@@ -6750,7 +6751,7 @@ components:
     CreateSupervisorRequest:
       type: object
       additionalProperties: false
-      required: [name, worker_name_prefix, challenges]
+      required: [name, challenge_ids, workers]
       properties:
         team_id:
           type: string
@@ -6771,38 +6772,50 @@ components:
         description:
           type: string
           maxLength: 2000
-        worker_harness:
-          type: [string, 'null']
-          maxLength: 100
-        worker_model:
-          type: [string, 'null']
-          maxLength: 100
-        worker_name_prefix:
-          type: string
-          minLength: 1
-          maxLength: 80
-          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
-          description: Workers are named `<prefix>-1`, `<prefix>-2`, ... skipping names in use.
-        challenges:
+        challenge_ids:
           type: array
           maxItems: 32
           description: |
-            Workers per challenge (each `challenge_id` once). Empty: a supervisor without workers
-            yet (add them later with `addSupervisorWorkers` or an instruction).
+            The challenges that get workers, each once. Empty: a supervisor without workers yet
+            (add them later with `addSupervisorWorkers` or an instruction).
           items:
-            $ref: '#/components/schemas/SupervisorChallengeCount'
-    SupervisorChallengeCount:
+            type: string
+            format: uuid
+        workers:
+          type: array
+          maxItems: 10
+          description: |
+            The workers each challenge gets, one group per harness and model; required to have a
+            group when `challenge_ids` isn't empty. Workers are created challenge by challenge, in
+            the order of the groups, so with groups `claude` (2) and `codex` (1) the first
+            challenge gets `claude-1`, `claude-2` and `codex-1`, the next `claude-3`, `claude-4`
+            and `codex-2`.
+          items:
+            $ref: '#/components/schemas/SupervisorWorkerGroup'
+    SupervisorWorkerGroup:
       type: object
       additionalProperties: false
-      required: [challenge_id, count]
+      required: [count, name_prefix]
       properties:
-        challenge_id:
-          type: string
-          format: uuid
+        harness:
+          type: [string, 'null']
+          maxLength: 100
+        model:
+          type: [string, 'null']
+          maxLength: 100
         count:
           type: integer
           minimum: 1
           maximum: 50
+          description: Workers of this group on each challenge.
+        name_prefix:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          description: |
+            Workers are named `<prefix>-1`, `<prefix>-2`, ... skipping names in use; two groups may
+            share a prefix.
     SupervisorCreated:
       type: object
       required: [supervisor, token, workers]
@@ -6816,7 +6829,7 @@ components:
           $ref: '#/components/schemas/AgentTokenCreated'
         workers:
           type: array
-          description: The workers, in the order of `challenges`, then by name.
+          description: The workers, in the order they were created (see `workers` of the request).
           items:
             $ref: '#/components/schemas/Agent'
     AddWorkersRequest:

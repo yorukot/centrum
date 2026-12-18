@@ -199,11 +199,11 @@ func (h *handler) fleetAdd(w http.ResponseWriter, r *http.Request) {
 		httpapi.Internal(w, r, err)
 		return
 	}
-	batch, spec := supervisor.AddRequest(&v, req, def)
+	batch := supervisor.AddRequest(&v, req, def)
 	if v.Failed(w, r) {
 		return
 	}
-	added, err := supervisor.AddWorkers(ctx, h.d, sup.ID, []supervisor.Batch{batch}, spec,
+	added, err := supervisor.AddWorkers(ctx, h.d, sup.ID, []supervisor.Batch{batch},
 		supervisor.Adder{Actor: activity.Agent(sup.ID), Own: true})
 	if supervisor.WriteError(w, r, err) {
 		return

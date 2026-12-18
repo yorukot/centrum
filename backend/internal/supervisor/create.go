@@ -25,7 +25,6 @@ type New struct {
 	Name           string
 	Harness, Model *string
 	Description    string
-	Workers        Spec
 	Batches        []Batch
 	OwnerID        uuid.UUID
 	OwnerName      string
@@ -48,11 +47,7 @@ func Create(ctx context.Context, d *app.Deps, n New) (Created, error) {
 	var err error
 	for attempt := 1; ; attempt++ {
 		err = d.InTx(ctx, func(q *store.Queries) error {
-			ids := make([]uuid.UUID, 0, len(n.Batches))
-			for _, b := range n.Batches {
-				ids = append(ids, b.ChallengeID)
-			}
-			targets, err := assignment.LockTargets(ctx, q, n.TeamID, ids)
+			targets, err := assignment.LockTargets(ctx, q, n.TeamID, challengeIDs(n.Batches))
 			if err != nil {
 				return err
 			}
@@ -75,7 +70,7 @@ func Create(ctx context.Context, d *app.Deps, n New) (Created, error) {
 			if out.Token, out.Secret, err = agent.IssueToken(ctx, d, q, sup, "", &n.OwnerID, nil); err != nil {
 				return err
 			}
-			out.Workers, err = createWorkers(ctx, d, q, sup, targets, n.Batches, n.Workers,
+			out.Workers, err = createWorkers(ctx, d, q, sup, targets, n.Batches,
 				Adder{Actor: activity.Human(n.OwnerID), TokenBy: &n.OwnerID}, now)
 			return err
 		})

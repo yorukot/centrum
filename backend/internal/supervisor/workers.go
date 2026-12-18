@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ const (
 	MaxPrefixLength       = 80
 	MaxHarnessLength      = 100
 	MaxCreateChallenges   = 32
+	MaxWorkerGroups       = 10
 	DefaultPrefix         = "agent"
 	WorkerTokenName       = "supervisor"
 	maxNameRetries        = 3
@@ -84,10 +86,22 @@ func Defaults(ctx context.Context, q *store.Queries, supID uuid.UUID) (Spec, err
 	return Spec{Harness: w.Harness, Model: w.Model, Prefix: prefix}, nil
 }
 
-// Batch is how many workers one challenge gets.
+// Batch is how many workers one challenge gets, and what they are.
 type Batch struct {
 	ChallengeID uuid.UUID
 	Count       int
+	Spec        Spec
+}
+
+// challengeIDs are the batches' challenges, each once, in order.
+func challengeIDs(batches []Batch) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(batches))
+	for _, b := range batches {
+		if !slices.Contains(ids, b.ChallengeID) {
+			ids = append(ids, b.ChallengeID)
+		}
+	}
+	return ids
 }
 
 // Added is the outcome of adding workers: their IDs in batch order, and
@@ -123,16 +137,12 @@ type Adder struct {
 // then the supervisor row (so the cap is checked race-free). Retried when a
 // target was merged meanwhile or a planned name was taken concurrently.
 // ErrArchived, ErrNotSupervisor, ErrFleetFull, assignment.ErrUnknownChallenge.
-func AddWorkers(ctx context.Context, d *app.Deps, supID uuid.UUID, batches []Batch, spec Spec, by Adder) (Added, error) {
+func AddWorkers(ctx context.Context, d *app.Deps, supID uuid.UUID, batches []Batch, by Adder) (Added, error) {
 	var out Added
 	var err error
 	for attempt := 1; ; attempt++ {
 		err = d.InTx(ctx, func(q *store.Queries) error {
-			ids := make([]uuid.UUID, 0, len(batches))
-			for _, b := range batches {
-				ids = append(ids, b.ChallengeID)
-			}
-			targets, err := assignment.LockTargets(ctx, q, teamOf(ctx, q, supID), ids)
+			targets, err := assignment.LockTargets(ctx, q, teamOf(ctx, q, supID), challengeIDs(batches))
 			if err != nil {
 				return err
 			}
@@ -146,7 +156,7 @@ func AddWorkers(ctx context.Context, d *app.Deps, supID uuid.UUID, batches []Bat
 			if sup.ArchivedAt != nil {
 				return ErrArchived
 			}
-			out, err = createWorkers(ctx, d, q, sup, targets, batches, spec, by, d.Now())
+			out, err = createWorkers(ctx, d, q, sup, targets, batches, by, d.Now())
 			if err != nil || !by.Own {
 				return err
 			}
@@ -177,7 +187,7 @@ func teamOf(ctx context.Context, q *store.Queries, supID uuid.UUID) uuid.UUID {
 // createWorkers inserts the workers of sup (locked, active) for batches on
 // targets (locked), checks the cap, assigns them and issues their tokens.
 func createWorkers(ctx context.Context, d *app.Deps, q *store.Queries, sup store.Agent, targets map[uuid.UUID]assignment.Target,
-	batches []Batch, spec Spec, by Adder, now time.Time) (Added, error) {
+	batches []Batch, by Adder, now time.Time) (Added, error) {
 	total := 0
 	for _, b := range batches {
 		total += b.Count
@@ -197,19 +207,22 @@ func createWorkers(ctx context.Context, d *app.Deps, q *store.Queries, sup store
 	for _, n := range takenList {
 		taken[n] = true
 	}
-	names := PlanNames(spec.Prefix, total, taken)
 	out := Added{teamID: sup.TeamID}
-	i := 0
 	for _, b := range batches {
 		t := targets[b.ChallengeID]
-		for range b.Count {
+		// Planned per batch, so a later batch with the same prefix goes on numbering.
+		names := PlanNames(b.Spec.Prefix, b.Count, taken)
+		for _, name := range names {
+			taken[strings.ToLower(name)] = true
+		}
+		for i := range b.Count {
 			id, err := uuid.NewV7()
 			if err != nil {
 				return Added{}, err
 			}
 			w, err := q.AgentCreate(ctx, store.AgentCreateParams{
-				ID: id, TeamID: sup.TeamID, OwnerUserID: sup.OwnerUserID, Name: names[i], Harness: spec.Harness,
-				Model: spec.Model, Kind: string(domain.AgentWorker), SupervisorID: &sup.ID, Now: now,
+				ID: id, TeamID: sup.TeamID, OwnerUserID: sup.OwnerUserID, Name: names[i], Harness: b.Spec.Harness,
+				Model: b.Spec.Model, Kind: string(domain.AgentWorker), SupervisorID: &sup.ID, Now: now,
 			})
 			if err != nil {
 				return Added{}, err
@@ -225,7 +238,6 @@ func createWorkers(ctx context.Context, d *app.Deps, q *store.Queries, sup store
 			out.names = append(out.names, w.Name)
 			out.challenges = append(out.challenges, t.WorkspaceID)
 			out.results = append(out.results, res)
-			i++
 		}
 	}
 	return out, nil

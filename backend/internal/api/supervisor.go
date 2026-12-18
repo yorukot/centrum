@@ -14,21 +14,22 @@ import (
 
 // CreateSupervisorRequest is the body of POST /supervisors.
 type CreateSupervisorRequest struct {
-	TeamID           uuid.UUID                  `json:"team_id"`
-	Name             string                     `json:"name"`
-	Harness          *string                    `json:"harness"`
-	Model            *string                    `json:"model"`
-	Description      *string                    `json:"description"`
-	WorkerHarness    *string                    `json:"worker_harness"`
-	WorkerModel      *string                    `json:"worker_model"`
-	WorkerNamePrefix string                     `json:"worker_name_prefix"`
-	Challenges       []SupervisorChallengeCount `json:"challenges"`
+	TeamID       uuid.UUID               `json:"team_id"`
+	Name         string                  `json:"name"`
+	Harness      *string                 `json:"harness"`
+	Model        *string                 `json:"model"`
+	Description  *string                 `json:"description"`
+	ChallengeIDs []uuid.UUID             `json:"challenge_ids"`
+	Workers      []SupervisorWorkerGroup `json:"workers"`
 }
 
-// SupervisorChallengeCount is how many workers one challenge gets.
-type SupervisorChallengeCount struct {
-	ChallengeID uuid.UUID `json:"challenge_id"`
-	Count       int       `json:"count"`
+// SupervisorWorkerGroup is what each challenge of a new supervisor gets:
+// count workers of one harness and model.
+type SupervisorWorkerGroup struct {
+	Harness    *string `json:"harness"`
+	Model      *string `json:"model"`
+	Count      int     `json:"count"`
+	NamePrefix string  `json:"name_prefix"`
 }
 
 // SupervisorCreated is the response of POST /supervisors.
