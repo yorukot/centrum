@@ -7,6 +7,7 @@ code:
   - frontend/static/favicon.svg
   - frontend/static/fonts/
   - docs/brand/centrum-icon.svg
+  - docs/brand/centrum-banner.png
 ---
 
 Centrum's logo is a mark of seven blades around an indigo core, drawn on a
@@ -34,6 +35,8 @@ These are fixed values in the logo's files, not color tokens.
 - `frontend/static/favicon.svg` is the favicon. It follows the operating
   system's color scheme, not the theme chosen in Centrum.
 - `docs/brand/centrum-icon.svg` is the mark alone, in its light colors.
+- `docs/brand/centrum-banner.png` pairs the dark theme's mark and wordmark
+  over a night harbor in the repository's README.
 
 The mark appears at the top of the sidebar (22 px, with the wordmark, linking
 home), above the sign-in and registration forms (36 px), on the error page
